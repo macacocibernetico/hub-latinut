@@ -8003,7 +8003,7 @@ function anotarCambioTabla(row, c, nuevo, nota, sinPropagar){
   (cargasPend[k] = cargasPend[k] || {})[c] = { antes: orig, despues: nuevo, row, nota: nota || '' };
   autoGuardarTabla();   // todo cambio anotado se guarda solo, venga de donde venga (editar, pegar, rellenar fechas...)
   if(!sinPropagar && (c === COL.ETD || c === COL.ETA)) propagarFechaCobroEstimada(row, c, antesVisible).catch(e => console.warn('fecha estimada de cobro:', e));
-  if(!sinPropagar && (c === COL.ETA || c === getNegocioConfig().PAGO_PROVEEDOR)) { try { propagarFechaPagoFwd(row, c, antesVisible); } catch(e){ console.warn('fecha de pago al forwarder:', e); } }
+  if(!sinPropagar && (c === COL.ETA || c === COL.ETD || c === getNegocioConfig().PAGO_PROVEEDOR)) { try { propagarFechaPagoFwd(row, c, antesVisible); } catch(e){ console.warn('fecha de pago al forwarder:', e); } }
   if(!sinPropagar && (c === COL.TNS || c === COL.PRICE_FCA)) recalcTotalFcaTabla(row);
   if(!sinPropagar && (c === COL.TNS || c === COL.PRICE_CLIENTE || c === COL.FLETE || c === COL.PRICE_SERV)) recalcTotalesClienteTabla(row, c);
 }
@@ -8476,17 +8476,25 @@ async function deshacerTabla(){
 }
 // Las columnas con formula (TOTAL FINAL, Total CFR, fecha estimada...) las recalcula la planilla al cambiar contrato, precio, flete o toneladas.
 // El hub no las escribe, asi que despues de guardar vuelve a leer esas filas para mostrar el numero nuevo y no el viejo.
+// Tambien los numeros que escribio el hub (precio, flete, totales al cambiar el contrato...): se escriben "3400" y la planilla los muestra
+// con su formato ("usd3,400"). Antes en el hub se veia "3400" hasta actualizar; ahora se trae el valor ya formateado de esas celdas.
 async function refrescarCalculadasTabla(escritas){
   try{
-    if(!_formulaCols || !_formulaCols.size) return;
+    const hayFormulas = !!(_formulaCols && _formulaCols.size);
     const entradas = [COL.CONTRACT_CLIENTE, COL.PRICE_CLIENTE, COL.FLETE, COL.TNS, COL.ETD, COL.ETA, COL.PRODUCT].filter(c => c !== undefined && c >= 0);
-    const filas = [...new Set(escritas.filter(x => entradas.indexOf(x.col) >= 0).map(x => x.sheetRow))];
+    const esNum = x => String(x.despues || '').trim() !== '' && !isNaN(numeroCelda(x.despues)) && !esColFecha(x.col);
+    const filas = [...new Set(escritas.filter(x => (hayFormulas && entradas.indexOf(x.col) >= 0) || esNum(x)).map(x => x.sheetRow))];
     if(!filas.length) return;
     const fresco = await releerFilasCarga(filas, true);
     escritas.forEach(x => {
       if(filas.indexOf(x.sheetRow) < 0) return;
       const fr = fresco[x.sheetRow]; if(!fr || !x.row) return;
-      _formulaCols.forEach(c => {
+      if(esNum(x) && !(cargasPend[x.sheetRow] && cargasPend[x.sheetRow][x.col])){
+        const nv = (fr.valores[x.col] || '').toString();
+        // solo si la planilla dice el mismo numero (con su formato): si alguien lo cambio mientras tanto, se deja para la proxima lectura
+        if(nv && Math.abs(numeroCelda(nv) - numeroCelda(x.despues)) < 0.005) x.row[x.col] = nv;
+      }
+      if(hayFormulas) _formulaCols.forEach(c => {
         if(cargasPend[x.sheetRow] && cargasPend[x.sheetRow][c]) return;
         const nv = (fr.valores[c] || '').toString();
         if(x.row[c] !== undefined && String(x.row[c]) !== nv) x.row[c] = nv;
@@ -13776,10 +13784,18 @@ async function docsReclamar(idx, que){
 // (el plazo es del forwarder). Si el forwarder no tiene plazo, o tiene dos distintos en CONTACTOS, no se calcula nada.
 // "SI" en la columna quiere decir que ya se pagó: nunca se toca.
 const ENC_DIAS_PAGO_FWD = 'Días de pago desde ETA';
+// Buzaram (pedido del usuario, 30/11/2026): la fecha estimada de pago al forwarder sale de la ETD, no de la ETA.
+// Transcargo / Done Deal / Done Deal FS (son el mismo forwarder): ETD + 45 días corridos · Interalmar: ETD + 30. Los demás forwarders de Buzaram siguen con la regla de CONTACTOS (ETA).
+// AXT no cambia. Se compara por el nombre del forwarder de la carga (columna "proveedor").
+const PAGO_FWD_BUZARAM = [{ re: /done\s*deal|transcargo/i, nombre: 'Transcargo / Done Deal / Done Deal FS', dias: 45 }, { re: /interalmar/i, nombre: 'Interalmar', dias: 30 }];
 const _colPagoFwdOk = () => COL.FECHA_PAGO_FWD !== undefined && COL.FECHA_PAGO_FWD >= 0 && !esColFormula(COL.FECHA_PAGO_FWD);
 function plazoForwarder(row){
   const fwd = forwarderDeFila(row);
   if(!fwd) return { error: 'la carga no tiene forwarder en la columna "proveedor"' };
+  if(negocioActivo === 'buzaram'){
+    const rb = PAGO_FWD_BUZARAM.find(x => x.re.test(fwd));
+    if(rb) return { fwd, dias: rb.dias, base: 'ETD', fuente: 'regla de Buzaram para ' + rb.nombre };
+  }
   const vals = [...new Set(contactosDeForwarder(fwd).map(c => String(c.diasPagoFwd == null ? '' : c.diasPagoFwd).trim()).filter(Boolean))];
   if(!vals.length) return { fwd, error: '"' + fwd + '" no tiene "' + ENC_DIAS_PAGO_FWD + '" en CONTACTOS' };
   if(vals.length > 1) return { fwd, error: 'en CONTACTOS, "' + fwd + '" tiene plazos distintos (' + vals.join(' y ') + ')' };
@@ -13787,13 +13803,16 @@ function plazoForwarder(row){
   if(!Number.isInteger(n) || n < 0 || n > 365) return { fwd, error: 'el plazo de "' + fwd + '" en CONTACTOS ("' + vals[0] + '") no es una cantidad de días' };
   return { fwd, dias: n };
 }
-function fechaPagoFwdCalculada(row, etaForzada){
+// La fecha base es la ETA (regla de CONTACTOS) o la ETD (regla de Buzaram). baseForzada: el valor anterior de esa fecha (al propagar).
+function colBasePagoFwd(p){ return p && p.base === 'ETD' ? COL.ETD : COL.ETA; }
+function fechaPagoFwdCalculada(row, baseForzada){
   const p = plazoForwarder(row);
   if(p.error) return p;
-  const eta = etaForzada !== undefined ? etaForzada : valorVisible(row, COL.ETA);
-  const fecha = fechaDesdeFormulaPago({ base: 'ETA', dias: p.dias }, '', eta);
-  if(!fecha) return Object.assign(p, { error: 'a la carga le falta la ETA' });
-  return Object.assign(p, { fecha, nota: 'Calculada: ETA ' + eta + ' + ' + p.dias + ' día' + (p.dias === 1 ? '' : 's') + ' corridos · plazo de ' + p.fwd + ' en CONTACTOS' });
+  p.base = p.base || 'ETA';
+  const fb = baseForzada !== undefined ? baseForzada : valorVisible(row, colBasePagoFwd(p));
+  const fecha = fechaDesdeFormulaPago({ base: p.base, dias: p.dias }, fb, fb);
+  if(!fecha) return Object.assign(p, { error: 'a la carga le falta la ' + p.base });
+  return Object.assign(p, { fechaBase: fb, fecha, nota: 'Calculada: ' + p.base + ' ' + fb + ' + ' + p.dias + ' día' + (p.dias === 1 ? '' : 's') + ' corridos · ' + (p.fuente || 'plazo de ' + p.fwd + ' en CONTACTOS') });
 }
 const pagoFwdPagado = v => String(v || '').trim().toUpperCase() === 'SI';
 const _escPF = t => String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -13815,8 +13834,8 @@ function pfInfoCelda(row){
   if(!forwarderDeFila(row) && !actual) return null;
   const c = fechaPagoFwdCalculada(row);
   if(c.error) return { tip: 'Fecha estimada de pago al forwarder: no se calcula sola, ' + c.error + '.', dif: false };
-  const regla = c.fwd + ': condición de pago ETA' + (c.dias ? ' + ' + c.dias + ' días corridos' : ' (el mismo día de la ETA)') + ' · hoja CONTACTOS';
-  const cuenta = 'ETA ' + valorVisible(row, COL.ETA) + (c.dias ? ' + ' + c.dias + ' = ' : ' = ') + c.fecha;
+  const regla = c.fwd + ': condición de pago ' + c.base + (c.dias ? ' + ' + c.dias + ' días corridos' : ' (el mismo día de la ' + c.base + ')') + ' · ' + (c.fuente || 'hoja CONTACTOS');
+  const cuenta = c.base + ' ' + c.fechaBase + (c.dias ? ' + ' + c.dias + ' = ' : ' = ') + c.fecha;
   let estado, dif = false;
   if(!actual) estado = 'La celda está vacía: la regla daría ' + c.fecha + '.';
   else {
@@ -13875,12 +13894,12 @@ function pfTablaHTML(){
   const nVacias = _pfLista.filter(it => it.vacia).length, nDist = _pfLista.filter(it => !it.vacia && !it.vista).length, nVistas = _pfLista.filter(it => it.vista).length;
   const fil = _pfLista.map((it, i) => {
     const d = it.vacia ? '—' : it.dif === null ? '?' : (it.dif > 0 ? '+' : '−') + Math.abs(it.dif) + ' día' + (Math.abs(it.dif) === 1 ? '' : 's');
-    const regla = 'ETA' + (it.dias ? ' + ' + it.dias + ' días' : '');
+    const regla = it.base + (it.dias ? ' + ' + it.dias + ' días' : '');
     return '<tr class="' + (it.vista ? 'fe-vista' : '') + '" style="' + (it.vista ? 'display:none;' : '') + '">'
       + '<td>' + (it.row._sheetRow || '') + '</td>'
       + '<td>' + esc((it.row[COL.CUSTOMER] || '').toString().trim() || '—') + '<div class="fe-sub">BL ' + esc((it.row[COL.BL] || '').toString().trim() || '—') + '</div></td>'
       + '<td>' + esc(it.fwd) + '<div class="fe-sub">' + regla + '</div></td>'
-      + '<td>' + esc(valorVisible(it.row, COL.ETA)) + '</td>'
+      + '<td>' + esc(it.fechaBase) + '<div class="fe-sub">' + it.base + '</div></td>'
       + '<td class="fe-dif">' + (it.vacia ? '<span class="fe-sub">vacía</span>' : esc(it.actual)) + '</td><td class="fe-fm">' + esc(it.fecha) + '</td>'
       + '<td>' + d + '</td>'
       + '<td class="fe-op"><label><input type="radio" name="pf-' + i + '" value="dejar"' + (_pfSel[i] === 'dejar' ? ' checked' : '') + ' onchange="pfCambio(' + i + ',\'dejar\')"> ' + (it.vacia ? 'Dejar vacía' : 'Dejar así') + '</label>'
@@ -13891,10 +13910,10 @@ function pfTablaHTML(){
     + mot.map(k => '<div style="margin-top:4px;">• ' + om[k] + ' — ' + esc(k) + '</div>').join('') + '</div>' : '';
   const titulo = (nDist ? nDist + ' con la fecha distinta a la regla' : '') + (nDist && nVacias ? ' · ' : '') + (nVacias ? nVacias + ' vacía' + (nVacias === 1 ? '' : 's') : '') || 'Ninguna para revisar';
   return '<div class="fe-cab"><b>Fechas estimadas de pago al forwarder · ' + titulo + '</b>'
-    + '<p>La regla es ETA + los días corridos de cada forwarder (columna "' + ENC_DIAS_PAGO_FWD + '" de la hoja CONTACTOS). Las vacías vienen marcadas para completar; las distintas, para dejar así. Nada se escribe hasta que apretás "Aplicar". Las que dicen SI (pagadas) no aparecen.</p></div>'
+    + '<p>La regla es ETA + los días corridos de cada forwarder (columna "' + ENC_DIAS_PAGO_FWD + '" de la hoja CONTACTOS)' + (negocioActivo === 'buzaram' ? '; en Buzaram, Transcargo / Done Deal / Done Deal FS es ETD + 45 e Interalmar ETD + 30' : '') + '. Las vacías vienen marcadas para completar; las distintas, para dejar así. Nada se escribe hasta que apretás "Aplicar". Las que dicen SI (pagadas) no aparecen.</p></div>'
     + '<div class="fe-tools"><button class="btn" onclick="pfTodas(\'regla\')">Todas a la regla</button><button class="btn" onclick="pfTodas(\'dejar\')">Todas: dejar así</button><span style="flex:1"></span>'
     + (nVistas ? '<label class="fe-sub"><input type="checkbox" id="pf-ver-vistas" onchange="pfVerVistas()"> Ver también las que ya dejé así (' + nVistas + ')</label>' : '') + '</div>'
-    + (fil ? '<div class="fe-sc"><table class="fe-tab"><thead><tr><th>Fila</th><th>Cliente · BL</th><th>Forwarder · regla</th><th>ETA</th><th>Hoy dice</th><th>Daría la regla</th><th>Diferencia</th><th>¿Qué hacemos?</th></tr></thead><tbody>' + fil + '</tbody></table></div>' : '')
+    + (fil ? '<div class="fe-sc"><table class="fe-tab"><thead><tr><th>Fila</th><th>Cliente · BL</th><th>Forwarder · regla</th><th>Fecha base</th><th>Hoy dice</th><th>Daría la regla</th><th>Diferencia</th><th>¿Qué hacemos?</th></tr></thead><tbody>' + fil + '</tbody></table></div>' : '')
     + omHTML
     + '<div class="fe-pie"><span id="pf-resumen" class="fe-sub"></span><span style="flex:1"></span><button class="btn" onclick="cerrarPanelPagoFwd()">Cancelar</button><button class="btn primary" id="pf-aplicar" onclick="pfAplicar()">Aplicar</button></div>';
 }
@@ -13932,20 +13951,21 @@ function pfAplicar(){
 // con el dato anterior, se actualiza sola (con aviso). Si alguien la escribió a mano, no se pisa: se avisa para revisarla.
 function propagarFechaPagoFwd(row, c, antes){
   const cProv = getNegocioConfig().PAGO_PROVEEDOR;
-  if(!_colPagoFwdOk() || (c !== COL.ETA && c !== cProv)) return;
+  if(!_colPagoFwdOk() || (c !== COL.ETA && c !== COL.ETD && c !== cProv)) return;
   const actual = valorVisible(row, COL.FECHA_PAGO_FWD).trim();
   if(pagoFwdPagado(actual)) return;
   const nueva = fechaPagoFwdCalculada(row);
   if(nueva.error || actual === nueva.fecha) return;
+  if(c !== cProv && c !== colBasePagoFwd(nueva)) return;   // cambió la fecha que esta regla no usa (ej. la ETA en Done Deal de Buzaram)
   let previa = '';
-  if(c === COL.ETA){ const p = fechaPagoFwdCalculada(row, antes); previa = p.error ? '' : p.fecha; }
+  if(c !== cProv){ const p = fechaPagoFwdCalculada(row, antes); previa = p.error ? '' : p.fecha; }
   if(actual && actual !== previa){
     showToast('La fecha de pago al forwarder de la fila ' + (row._sheetRow || '?') + ' (' + actual + ') no coincide con ' + nueva.fwd + ' (daría ' + nueva.fecha + '). No la cambio porque estaba escrita a mano: usá "Fechas de pago al forwarder".', 'warn', 9000);
     return;
   }
   anotarCambioTabla(row, COL.FECHA_PAGO_FWD, nueva.fecha, nueva.nota, true);
   if(currentView === 'cargas' && cargasVista === 'tabla') renderCargas();
-  showToast('Fecha de pago al forwarder: ' + (actual || '(vacía)') + ' → ' + nueva.fecha + ' (ETA + ' + nueva.dias + ' días, ' + nueva.fwd + '). Se guarda sola (Ctrl+Z deshace).', 'info');
+  showToast('Fecha de pago al forwarder: ' + (actual || '(vacía)') + ' → ' + nueva.fecha + ' (' + nueva.base + ' + ' + nueva.dias + ' días, ' + nueva.fwd + '). Se guarda sola (Ctrl+Z deshace).', 'info');
 }
 
 // ─── TOTALES QUE NO CIERRAN CON LAS TONELADAS DE SU FILA ────────────────────────
