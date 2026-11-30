@@ -2082,6 +2082,10 @@ async function loadContacts(){
     const _hayEnc = !/@/.test(String((_filasC[0] || [])[2] || ''));   // si la fila 1 ya trae un mail, no hay encabezados
     const _iDiasFwd = _hayEnc ? (_filasC[0] || []).map(_normC).indexOf(_normC('Días de pago desde ETA')) : -1;
     const _iAvisoN8n = _hayEnc ? (_filasC[0] || []).map(_normC).indexOf(_normC('Aviso_n8n')) : -1;
+    // Regla de pago al forwarder, una columna por negocio ("ETA+10", "ETD+45"): ver plazoForwarder
+    const _iPagoAxt = _hayEnc ? (_filasC[0] || []).map(_normC).indexOf(_normC(ENC_PAGO_FWD.axt)) : -1;
+    const _iPagoBuz = _hayEnc ? (_filasC[0] || []).map(_normC).indexOf(_normC(ENC_PAGO_FWD.buzaram)) : -1;
+    window._pagoFwdCols = { axt: _iPagoAxt >= 0, buzaram: _iPagoBuz >= 0 };
     contacts=(_hayEnc ? _filasC.slice(1) : _filasC).map(row=>({
       empresa:(row[0]||'').trim(),
       contacto:(row[1]||'').trim(),
@@ -2095,6 +2099,8 @@ async function loadContacts(){
       ccLiberacion:siNo(row[8]),
       // Plazo de pago del forwarder (dias corridos desde la ETA): se pone en alguna fila de ese forwarder
       diasPagoFwd: _iDiasFwd >= 0 ? (row[_iDiasFwd]||'').toString().trim() : '',
+      pagoFwdAxt: _iPagoAxt >= 0 ? (row[_iPagoAxt]||'').toString().trim() : '',
+      pagoFwdBuz: _iPagoBuz >= 0 ? (row[_iPagoBuz]||'').toString().trim() : '',
       // A quien le llega el mail de n8n cuando una celda ya tiene otro dato del que trae el documento (columna Aviso_n8n)
       avisoN8n: _iAvisoN8n >= 0 ? siNo(row[_iAvisoN8n]) : false
     })).filter(c=>c.email);
@@ -13784,6 +13790,14 @@ async function docsReclamar(idx, que){
 // (el plazo es del forwarder). Si el forwarder no tiene plazo, o tiene dos distintos en CONTACTOS, no se calcula nada.
 // "SI" en la columna quiere decir que ya se pagó: nunca se toca.
 const ENC_DIAS_PAGO_FWD = 'Días de pago desde ETA';
+// Desde el 30/11/2026 la regla va en CONTACTOS con una columna por negocio, escrita como "ETA+10" o "ETD+45" (un numero solo = desde la ETA).
+// Si la hoja tiene la columna del negocio abierto, manda esa (y solo esa: AXT y Buzaram no se mezclan). Si no, queda lo de antes
+// (columna "Días de pago desde ETA" y, en Buzaram, PAGO_FWD_BUZARAM) para no cortar nada mientras se cambia la hoja.
+const ENC_PAGO_FWD = { axt: 'Pago forwarder AXT', buzaram: 'Pago forwarder Buzaram' };
+function leerReglaPagoFwd(t){
+  const m = String(t || '').trim().match(/^(ETA|ETD)?\s*\+?\s*(\d{1,3})\s*(d|dias|días)?$/i);
+  return m ? { base: (m[1] || 'ETA').toUpperCase(), dias: Number(m[2]) } : null;
+}
 // Buzaram (pedido del usuario, 30/11/2026): la fecha estimada de pago al forwarder sale de la ETD, no de la ETA.
 // Transcargo / Done Deal / Done Deal FS (son el mismo forwarder): ETD + 45 días corridos · Interalmar: ETD + 30. Los demás forwarders de Buzaram siguen con la regla de CONTACTOS (ETA).
 // AXT no cambia. Se compara por el nombre del forwarder de la carga (columna "proveedor").
@@ -13792,6 +13806,15 @@ const _colPagoFwdOk = () => COL.FECHA_PAGO_FWD !== undefined && COL.FECHA_PAGO_F
 function plazoForwarder(row){
   const fwd = forwarderDeFila(row);
   if(!fwd) return { error: 'la carga no tiene forwarder en la columna "proveedor"' };
+  if(window._pagoFwdCols && window._pagoFwdCols[negocioActivo]){
+    const enc = ENC_PAGO_FWD[negocioActivo], campo = negocioActivo === 'buzaram' ? 'pagoFwdBuz' : 'pagoFwdAxt';
+    const vals = [...new Set(contactosDeForwarder(fwd).map(c => String(c[campo] || '').trim()).filter(Boolean))];
+    if(!vals.length) return { fwd, error: '"' + fwd + '" no tiene regla en la columna "' + enc + '" de CONTACTOS' };
+    if(vals.length > 1) return { fwd, error: 'en CONTACTOS, "' + fwd + '" tiene reglas distintas en "' + enc + '" (' + vals.join(' y ') + ')' };
+    const rg = leerReglaPagoFwd(vals[0]);
+    if(!rg) return { fwd, error: 'la regla de "' + fwd + '" en "' + enc + '" ("' + vals[0] + '") no se entiende: escribila como ETA+10 o ETD+45' };
+    return { fwd, dias: rg.dias, base: rg.base, fuente: 'hoja CONTACTOS ("' + enc + '": ' + vals[0] + ')' };
+  }
   if(negocioActivo === 'buzaram'){
     const rb = PAGO_FWD_BUZARAM.find(x => x.re.test(fwd));
     if(rb) return { fwd, dias: rb.dias, base: 'ETD', fuente: 'regla de Buzaram para ' + rb.nombre };
@@ -13910,7 +13933,7 @@ function pfTablaHTML(){
     + mot.map(k => '<div style="margin-top:4px;">• ' + om[k] + ' — ' + esc(k) + '</div>').join('') + '</div>' : '';
   const titulo = (nDist ? nDist + ' con la fecha distinta a la regla' : '') + (nDist && nVacias ? ' · ' : '') + (nVacias ? nVacias + ' vacía' + (nVacias === 1 ? '' : 's') : '') || 'Ninguna para revisar';
   return '<div class="fe-cab"><b>Fechas estimadas de pago al forwarder · ' + titulo + '</b>'
-    + '<p>La regla es ETA + los días corridos de cada forwarder (columna "' + ENC_DIAS_PAGO_FWD + '" de la hoja CONTACTOS)' + (negocioActivo === 'buzaram' ? '; en Buzaram, Transcargo / Done Deal / Done Deal FS es ETD + 45 e Interalmar ETD + 30' : '') + '. Las vacías vienen marcadas para completar; las distintas, para dejar así. Nada se escribe hasta que apretás "Aplicar". Las que dicen SI (pagadas) no aparecen.</p></div>'
+    + '<p>' + (window._pagoFwdCols && window._pagoFwdCols[negocioActivo] ? 'La regla de cada forwarder está en la columna "' + ENC_PAGO_FWD[negocioActivo] + '" de la hoja CONTACTOS (ETA o ETD + los días corridos).' : 'La regla es ETA + los días corridos de cada forwarder (columna "' + ENC_DIAS_PAGO_FWD + '" de la hoja CONTACTOS)' + (negocioActivo === 'buzaram' ? '; en Buzaram, Transcargo / Done Deal / Done Deal FS es ETD + 45 e Interalmar ETD + 30' : '') + '.') + ' Las vacías vienen marcadas para completar; las distintas, para dejar así. Nada se escribe hasta que apretás "Aplicar". Las que dicen SI (pagadas) no aparecen.</p></div>'
     + '<div class="fe-tools"><button class="btn" onclick="pfTodas(\'regla\')">Todas a la regla</button><button class="btn" onclick="pfTodas(\'dejar\')">Todas: dejar así</button><span style="flex:1"></span>'
     + (nVistas ? '<label class="fe-sub"><input type="checkbox" id="pf-ver-vistas" onchange="pfVerVistas()"> Ver también las que ya dejé así (' + nVistas + ')</label>' : '') + '</div>'
     + (fil ? '<div class="fe-sc"><table class="fe-tab"><thead><tr><th>Fila</th><th>Cliente · BL</th><th>Forwarder · regla</th><th>Fecha base</th><th>Hoy dice</th><th>Daría la regla</th><th>Diferencia</th><th>¿Qué hacemos?</th></tr></thead><tbody>' + fil + '</tbody></table></div>' : '')
