@@ -15938,6 +15938,11 @@ const MC_CONSULTAS = {
   argen:  '{subject:"SOLICITUD DE EXPORTACION" subject:"SOLICITUD DE EXPORTACIÓN"} from:argenpeanuts.com.ar has:attachment',
   nutrin: 'subject:"CARGAS NUTRIN" from:nutrin.com.ar has:attachment'
 };
+// Nutrin a veces NO manda el "CARGAS NUTRIN": contesta las instrucciones de carga en el hilo de la confirmación de booking del forwarder
+// ("Re: - Booking Confirmation - NUTRIN (BUZARAM) (C-4908) - ..."). Pasó con C-4908, C-4906/4907 y C-4925 (nov-2026) y la bandeja no las vio.
+// Se buscan por lo que dice el mail ("instrucciones de carga") y su PDF; de cada hilo cuenta el PRIMER mail de Nutrin que lo dice
+// (las respuestas y reenvíos lo traen citado).
+const MC_CONSULTA_NUTRIN_HILO = 'from:nutrin.com.ar has:attachment filename:pdf "instrucciones de carga"';
 // Alias de clientes: como se llama en el mail -> como esta cargado en la planilla. Hay uno de base y el resto se va sumando desde la
 // bandeja ("¿recordar que X es IDI?"), en la pestaña ALIAS_CLIENTES de HUB LATINUT, asi lo comparte todo el equipo.
 const MC_HOJA_ALIAS = 'ALIAS_CLIENTES';
@@ -16026,6 +16031,22 @@ async function mcBuscarMensajes(){
       }
     }
   }
+  // Instrucciones de carga de Nutrin dentro de otro hilo (ver MC_CONSULTA_NUTRIN_HILO)
+  const yaHilos = new Set(out.map(x => x.threadId)), yaIds = new Set(out.map(x => x.id)), porHilo = new Map();
+  const l2 = await gmailJson('messages?maxResults=30&q=' + encodeURIComponent(MC_CONSULTA_NUTRIN_HILO + ' newer_than:' + MC_DIAS + 'd'));
+  const ids2 = (l2.messages || []).map(x => x.id).filter(id => !yaIds.has(id));
+  for(let i = 0; i < ids2.length; i += 8){
+    const metas = await Promise.all(ids2.slice(i, i + 8).map(id => gmailJson('messages/' + id + '?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Message-ID')));
+    for(const m of metas){
+      mcAnotarGid(m);
+      const asunto = mcCabecera(m, 'Subject'), de = mcCabecera(m, 'From');
+      if(!/nutrin\.com/i.test(de) || yaHilos.has(m.threadId)) continue;
+      if(mcTipoDeAsunto(asunto.replace(/^(\s*(re|rv|fw|fwd|reenv)\s*:\s*)+/i, ''))) continue;   // CARGAS NUTRIN / SOLICITUD: los trae la otra búsqueda
+      const f = Number(m.internalDate) || 0, prev = porHilo.get(m.threadId);
+      if(!prev || f < prev.fechaMs) porHilo.set(m.threadId, { id: m.id, threadId: m.threadId, tipo: 'nutrin', asunto, de, fechaMs: f, enHilo: true });
+    }
+  }
+  porHilo.forEach(v => out.push(v));
   return out;
 }
 
@@ -16701,13 +16722,29 @@ async function mcLotesDeHilo(threadId, original, booking){
   try{
     const h = await gmailJson('threads/' + threadId + '?format=full');
     // Todos los mails de la cadena, incluido el original: ahora los lotes vienen en el mismo mail y los pesos en una respuesta posterior.
-    const acum = [];
-    (h.messages || []).forEach(x => mcFusionarLotes(acum, mcLeerLotesCalidad(mcSegmentoPlanilla(mcMensaje(x).texto, booking))));
+    const acum = [], msgs = (h.messages || []).map(x => mcMensaje(x));
+    // Si el hilo es de UNA sola planilla, Calidad a veces escribe los lotes arriba de todo ("Paso datos: C-4908 / 14M-2192 12/11/2026 ...")
+    // y no dentro del bloque citado de la planilla: también valen, si ese mail es del hilo de ese booking. Con varias planillas, no (se mezclarían).
+    const orig = msgs.find(x => x.id === original), unaSola = !orig || mcBloquesNutrin(orig.texto).length <= 1;
+    msgs.forEach(x => {
+      let l = mcLeerLotesCalidad(mcSegmentoPlanilla(x.texto, booking));
+      if(!l.length && unaSola && booking && x.texto.indexOf(booking) >= 0) l = mcLeerLotesCalidad(mcSinCitas(x.texto));
+      mcFusionarLotes(acum, l);
+    });
     return acum;
   }catch(e){ console.warn('Lotes del hilo:', e); }
   return [];
 }
-function mcNegocioNutrin(data){
+function mcNegocioNutrin(data, texto){
+  const base = mcNegocioNutrinProducto(data);
+  const t = String(texto || '').toUpperCase(), buz = /\bBUZARAM\b/.test(t), axt = /\bAXT\b/.test(t);
+  const dice = buz && !axt ? 'buzaram' : axt && !buz ? 'axt' : '';
+  if(!dice) return base;
+  const nom = dice === 'buzaram' ? 'Buzaram' : 'AXT';
+  if(base.negocio && base.negocio !== dice && /siempre/.test(base.motivo)) return { negocio: '', motivo: 'el mail dice ' + nom + ' pero ' + base.motivo + ': elegí' };
+  return { negocio: dice, motivo: 'el mail dice ' + nom };
+}
+function mcNegocioNutrinProducto(data){
   const p = String(data.product || '').toLowerCase();
   if(/flour|harina/.test(p)) return { negocio: 'buzaram', motivo: 'harina de Nutrin: siempre Buzaram' };
   if(/paste|pasta/.test(p)) return { negocio: 'axt', motivo: 'pasta de maní de Nutrin: siempre AXT' };
@@ -16798,7 +16835,7 @@ async function mcTarjetasNutrin(m, full){
   const bloques = mcBloquesNutrin(full.texto);
   const planillas = full.adjuntos.filter(a => /planilla/i.test(a.nombre) && /\.pdf$/i.test(a.nombre));
   const mail = { id: m.id, threadId: m.threadId, asunto: m.asunto, fechaMs: m.fechaMs, tipo: 'nutrin' };
-  const planta = (m.asunto.match(/PLANTA\s+([A-ZÁÉÍÓÚ]+)/i) || [])[1] || '';
+  const planta = (m.asunto.match(/PLANTA\s+([A-ZÁÉÍÓÚ]+)/i) || cuerpo.match(/PLANTA\s+([A-ZÁÉÍÓÚ]+)/i) || [])[1] || '';
   // Fecha de carga: "para el dia VIERNES 06-11-2026" del cuerpo o la del asunto
   const mf = cuerpo.match(/(\d{2})-(\d{2})-(\d{4})/) || m.asunto.match(/(\d{2})-(\d{2})-(\d{4})/);
   const consol = mf ? mcFechaPlausible(+mf[1], +mf[2], +mf[3], m.fechaMs) : null;
@@ -16811,7 +16848,9 @@ async function mcTarjetasNutrin(m, full){
     try{ data = await leerPdfPlanilla({ name: a.nombre, arrayBuffer: async () => buf.slice(0) }); }
     catch(e){ out.push(mcNuevaTarjeta({ clave: m.id + '|' + a.nombre, tipo: 'nutrin', negocio: 'buzaram', archivo: a.nombre, data: {}, mail, noCargable: 'No pude leer la planilla: ' + e.message })); continue; }
     const bl = bloques.find(b => b.booking && b.booking === data.booking) || bloques.find(b => pref && b.lotes.replace(/[^a-z0-9]/gi, '').toLowerCase() === pref) || null;
-    const prof = full.adjuntos.find(x => /proforma/i.test(x.nombre) && x.nombre.replace(/proforma.*$/i, '').replace(/[^a-z0-9]/gi, '').toLowerCase() === pref);
+    const prefProf = x => x.nombre.replace(/proforma.*$/i, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+    const profs = full.adjuntos.filter(x => /proforma/i.test(x.nombre));
+    const prof = profs.find(x => prefProf(x) === pref) || profs.find(x => { const q = prefProf(x).replace(/[a-z]$/, ''); return pref && q.length >= 4 && pref.indexOf(q) === 0; });
     const profData = prof ? await mcLeerProforma(await mcAdjuntoBytes(m.id, prof), prof.nombre) : null;
     const lotesCal = bl ? await mcLotesDeHilo(m.threadId, m.id, bl.booking || data.booking) : [];
     const codigos = bl ? mcCodigosLotes(bl.lotes) : [];
@@ -16835,7 +16874,7 @@ async function mcTarjetasNutrin(m, full){
     }
     if(!data.booking && bl) data.booking = bl.booking;
     const polI = mcPolDeTexto(m.asunto + ' ' + cuerpo + ' ' + (data.port || ''));
-    const neg = mcNegocioNutrin(data);
+    const neg = mcNegocioNutrin(data, m.asunto + '\n' + (bl ? 'PROFORMA ' + bl.proforma + ' ' + bl.destinatario : ''));
     const fuentes = { vessel: 'planilla (PDF)', port: 'planilla (PDF)', eta: 'planilla (PDF)', product: notaProducto || 'planilla (PDF)', tns: 'planilla (PDF)', priceFOB: 'planilla (PDF)', lots: lotesCal.length ? 'respuesta de Calidad' : 'todavía no los mandó Calidad', contractProv: 'cuerpo del mail (lotes de la planilla)', pol: polI.fuente };
     if(consol) fuentes.consol = 'cuerpo del mail (día de carga)';
     if(data.citas) Object.keys(data.citas).forEach(k => { if(k !== 'customer') fuentes[k] = conCita(fuentes[k] || '', data.citas[k]); });   // planilla leida con IA: la frase de cada dato
