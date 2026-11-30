@@ -7812,14 +7812,19 @@ function editarContratoEnTabla(r, c){
 
 // Cargas cuyo contrato (abierto o cerrado) tiene Forma de pago CAD BANK y todavia no dicen CAD BANK en el TELEX.
 // Las que tienen el TELEX vacio se escriben; las que ya tienen otra cosa (SI, solicitado...) se muestran aparte y no se pisan.
+function telexDiceCadBank(t){ t = String(t || '').toLowerCase(); return /cad[\s\-_.]*bank/.test(t) && !t.includes('bl orig'); }
 function cargasCadBankSinTelex(){
-  const out = { vacias: [], conOtro: [] };
+  const out = { vacias: [], conOtro: [], cadBank: [] };
   if(COL.TELEX === undefined || COL.TELEX < 0) return out;
+  // Pedido del usuario (30/11/2026): las que todavía dicen "CAD BANK" en el TELEX (como se escribía antes) pasan a "BL Original",
+  // tengan o no el contrato cargado: quiere decir lo mismo y así toda la planilla dice igual.
+  allRowsAll.forEach(r => { const t = (r[COL.TELEX] || '').toString().trim(); if(telexDiceCadBank(t)) out.cadBank.push({ row: r, k: null, telex: t }); });
   const cad = new Map();
   (_contratosCerr || []).concat(contratos).forEach(k => { if(esCadBank(k)) cad.set(normTar(k.contrato), k); });   // los abiertos pisan a los cerrados
   contratos.forEach(k => { if(!esCadBank(k)) cad.delete(normTar(k.contrato)); });
   if(!cad.size) return out;
   allRowsAll.forEach(r => {
+    if(telexDiceCadBank(r[COL.TELEX])) return;   // ya está en cadBank
     const k = cad.get(normTar(r[COL.CONTRACT_CLIENTE]));
     if(!k || !esCadBank(k)) return;
     const t = (r[COL.TELEX] || '').toString().trim();
@@ -7834,7 +7839,8 @@ let _telexAutoVersion = -1, _telexAutoCorriendo = false;
 function telexCadBankAuto(){
   if(!accessToken || _telexAutoCorriendo || _telexAutoVersion === _dataVersion) return;
   _telexAutoVersion = _dataVersion;
-  if(!cargasCadBankSinTelex().vacias.length) return;
+  const pend = cargasCadBankSinTelex();
+  if(!pend.vacias.length && !pend.cadBank.length) return;
   _telexAutoCorriendo = true;
   return marcarTelexCadBank(true).catch(e => console.warn('BL Original automatico:', e)).then(() => { _telexAutoCorriendo = false; });
 }
@@ -7843,28 +7849,30 @@ async function marcarTelexCadBank(auto){
   if(!contratos.length){ try{ await loadContratos(); }catch(e){} }
   await cargarContratosCerrados();
   const c = cargasCadBankSinTelex();
-  if(!c.vacias.length){
+  const objetivo = c.vacias.concat(c.cadBank);
+  if(!objetivo.length){
     if(auto) return;
     showToast(c.conOtro.length ? 'Las cargas CAD BANK que faltan ya tienen otra cosa en el TELEX: no las piso (' + c.conOtro.length + ').' : 'Todas las cargas con contrato CAD BANK ya dicen BL Original en el TELEX.', 'info', 7000);
     return;
   }
   const e = t => String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
-  const lin = x => '<div>Fila ' + x.row._sheetRow + ' · ' + e((x.row[COL.CUSTOMER] || '').trim() || '—') + ' · BL ' + e((x.row[COL.BL] || '').trim() || '—') + ' · contrato ' + e(x.k.contrato) + (x.k.cerrado ? ' (cerrado)' : '') + (x.telex ? ' · TELEX dice «' + e(x.telex) + '»' : '') + '</div>';
-  const detalle = '<div style="margin-bottom:4px;"><b>Se escribe BL Original en el TELEX de ' + c.vacias.length + ':</b></div>' + c.vacias.slice(0, 25).map(lin).join('')
-    + (c.vacias.length > 25 ? '<div style="color:var(--text3);">…y ' + (c.vacias.length - 25) + ' más.</div>' : '')
+  const lin = x => '<div>Fila ' + x.row._sheetRow + ' · ' + e((x.row[COL.CUSTOMER] || '').trim() || '—') + ' · BL ' + e((x.row[COL.BL] || '').trim() || '—') + (x.k ? ' · contrato ' + e(x.k.contrato) + (x.k.cerrado ? ' (cerrado)' : '') : '') + (x.telex ? ' · TELEX dice «' + e(x.telex) + '»' : '') + '</div>';
+  const detalle = '<div style="margin-bottom:4px;"><b>Se escribe BL Original en el TELEX de ' + objetivo.length + ':</b></div>' + objetivo.slice(0, 25).map(lin).join('')
+    + (objetivo.length > 25 ? '<div style="color:var(--text3);">…y ' + (objetivo.length - 25) + ' más.</div>' : '')
     + (c.conOtro.length ? '<div style="margin-top:8px;color:var(--warn);"><b>No se tocan ' + c.conOtro.length + '</b> que ya tienen otra cosa en el TELEX:</div>' + c.conOtro.slice(0, 15).map(lin).join('') : '');
-  const ok = auto || await showConfirm('BL Original en el TELEX', 'Las cargas cuyo contrato tiene Forma de pago CAD BANK quedan con "BL Original" en la columna TELEX. Solo se escriben las que tienen el TELEX vacío.', { icono: '🏦', okLabel: 'Escribir BL Original', detalle });
+  const ok = auto || await showConfirm('BL Original en el TELEX', 'Las cargas cuyo contrato tiene Forma de pago CAD BANK quedan con "BL Original" en la columna TELEX, y las que decían "CAD BANK" pasan a "BL Original". Solo se escriben las que tienen el TELEX vacío o con "CAD BANK".', { icono: '🏦', okLabel: 'Escribir BL Original', detalle });
   if(!ok) return;
   if(!auto) showToast('Escribiendo...');
   let fresco;
-  try{ fresco = await releerFilasCarga(c.vacias.map(x => x.row._sheetRow)); }
+  try{ fresco = await releerFilasCarga(objetivo.map(x => x.row._sheetRow)); }
   catch(err){ if(!auto) alert('No pude releer la planilla antes de escribir: ' + err.message); return; }
   const nc = getNegocioConfig(), hoja = nc.sheetName || cfg.sheetName, saltadas = [];
   const data = [];
-  c.vacias.forEach(x => {
+  objetivo.forEach(x => {
     const f = fresco[x.row._sheetRow] || { valores: [], formulas: [] };
     if(((f.valores[COL.BL] || '').toString().trim()) !== ((x.row[COL.BL] || '').toString().trim())){ saltadas.push('Fila ' + x.row._sheetRow + ': la fila cambió en la planilla'); return; }
-    if(((f.valores[COL.TELEX] || '').toString().trim()) || esFormulaCelda(f.formulas[COL.TELEX])){ saltadas.push('Fila ' + x.row._sheetRow + ': el TELEX ya no está vacío'); return; }
+    const hoy = (f.valores[COL.TELEX] || '').toString().trim();
+    if(esFormulaCelda(f.formulas[COL.TELEX]) || (x.k ? hoy !== '' : !telexDiceCadBank(hoy))){ saltadas.push('Fila ' + x.row._sheetRow + ': el TELEX cambió en la planilla'); return; }
     data.push({ range: hoja + '!' + colIndexToLetter(COL.TELEX) + x.row._sheetRow, values: [[ENVIO_CAD_BANK]], x });
   });
   if(data.length){
@@ -7878,7 +7886,7 @@ async function marcarTelexCadBank(auto){
     await appendLog({ fc: '', fcServ: '', bl: '', customer: '', accion: 'TELEX BL Original (CAD BANK)' + (auto ? ' automático' : ''), detalle: data.length + ' carga(s): filas ' + data.map(d => d.x.row._sheetRow).join(', ') });
   }
   if(saltadas.length && !auto) alert('Quedaron sin cambiar:\n' + saltadas.join('\n'));
-  if(auto){ if(data.length) showToast('🏦 BL Original puesto solo en el TELEX (contrato CAD BANK): fila' + (data.length === 1 ? ' ' : 's ') + data.map(d => d.x.row._sheetRow).join(', '), 'ok', 8000); }
+  if(auto){ if(data.length) showToast('🏦 BL Original puesto solo en el TELEX (contrato o TELEX CAD BANK): fila' + (data.length === 1 ? ' ' : 's ') + data.map(d => d.x.row._sheetRow).join(', '), 'ok', 8000); }
   else showToast('🏦 BL Original escrito en el TELEX de ' + data.length + ' carga' + (data.length === 1 ? '' : 's'), data.length ? 'ok' : 'info');
   if(currentView === 'cargas') renderCargas();
 }
@@ -7887,9 +7895,9 @@ async function marcarTelexCadBank(auto){
 function botonTelexCadBank(){
   if(COL.TELEX === undefined || COL.TELEX < 0) return '';
   if(accessToken && !_contratosCerr && !_contratosCerrCargando){
-    cargarContratosCerrados().then(() => { if(currentView === 'cargas' && cargasCadBankSinTelex().vacias.length) renderCargas(); }).catch(() => {});
+    cargarContratosCerrados().then(() => { const pp = cargasCadBankSinTelex(); if(currentView === 'cargas' && (pp.vacias.length || pp.cadBank.length)) renderCargas(); }).catch(() => {});
   }
-  const n = cargasCadBankSinTelex().vacias.length;
+  const pn = cargasCadBankSinTelex(), n = pn.vacias.length + pn.cadBank.length;
   if(n && accessToken){ setTimeout(telexCadBankAuto, 0); return ''; }   // se escribe solo (ver telexCadBankAuto)
   return n ? '<button class="t-filtros-btn" onclick="marcarTelexCadBank()" title="Cargas cuyo contrato tiene Forma de pago CAD BANK y el TELEX vacío: escribe BL Original en el TELEX (te muestra cuáles antes)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V10M9 21V10M15 21V10M19 21V10M2 10l10-6 10 6"/></svg> BL Original en TELEX (' + n + ')</button>' : '';
 }
@@ -10194,7 +10202,7 @@ function motivoSinPagare(row, ncPre){
   if(nc.sinPagares) return 'Este negocio no usa pagarés';
   if((row[COL.PAGARE_ENVIADO]||'').trim() === '-' ||
      (row[COL.PAGARE_FIRMADO]||'').trim() === '-') return 'Marcada con “-”';
-  if((row[COL.TELEX]||'').trim().toLowerCase().includes('bl orig')) return 'BL Original';
+  if(telexNoAplica(row[COL.TELEX])) return 'BL Original';   // "BL Original" o "CAD BANK" (de antes): viaja con el BL en papel
   return null;
 }
 // True cuando el hub sabe que no corresponde pero la planilla todavia no lo dice.
