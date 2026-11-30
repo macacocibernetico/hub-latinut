@@ -15503,7 +15503,7 @@ async function resolverNOP(idxs, aNOP){
   let fresco;
   try{ fresco = await releerFilasCarga(sheetRows); }
   catch(e){ alert('No pude releer la planilla antes de escribir: ' + e.message); return; }
-  let hechas = 0; const saltadas = [];
+  let hechas = 0; const saltadas = [], recalcula = new Set();
   for(let k = 0; k < filas.length; k++){
     const r = filas[k], p = planes[k];
     const f = fresco[r._sheetRow] || { valores: [], formulas: [] };
@@ -15513,7 +15513,7 @@ async function resolverNOP(idxs, aNOP){
     const data = {}; const formulas = [];
     p.cambios.forEach(c => { if(esFormulaCelda(f.formulas[c.col])) formulas.push(c.nombre); else data[c.col] = c.despues; });
     if(Object.keys(data).length){ const ok2 = await writeRow(data, r._sheetRow); if(!ok2){ saltadas.push('Fila ' + r._sheetRow + ': error al escribir'); continue; } }
-    if(formulas.length) saltadas.push('Fila ' + r._sheetRow + ': no toqué ' + formulas.join(', ') + ' (tienen fórmula)');
+    formulas.forEach(n => recalcula.add(n));   // tienen fórmula: la planilla las recalcula sola con el precio nuevo (no es un error)
     await pintarCeldas([r._sheetRow], COL.PRODUCT, COLOR_BLANCO);
     await appendLog({ fc:(r[COL.INVOICE_CLIENTE]||'').trim(), fcServ:'', bl:(r[COL.BL]||'').trim(), customer:(r[COL.CUSTOMER]||'').trim(),
       accion: aNOP ? 'producto -> NOP' : 'producto -> comun',
@@ -15523,7 +15523,7 @@ async function resolverNOP(idxs, aNOP){
   _dataVersion++;
   await loadData();
   if(saltadas.length) alert('Quedaron sin cambiar:\n' + saltadas.join('\n'));
-  showToast('✓ ' + hechas + ' carga' + (hechas === 1 ? '' : 's') + ' pasada' + (hechas === 1 ? '' : 's') + (aNOP ? ' a NOP' : ' a común'), hechas ? 'ok' : 'err');
+  showToast('✓ ' + hechas + ' carga' + (hechas === 1 ? '' : 's') + ' pasada' + (hechas === 1 ? '' : 's') + (aNOP ? ' a NOP' : ' a común') + (recalcula.size ? '. ' + [...recalcula].join(', ') + ' se recalcula' + (recalcula.size > 1 ? 'n' : '') + ' sola' + (recalcula.size > 1 ? 's' : '') + ' en la planilla (tienen fórmula)' : ''), hechas ? 'ok' : 'err', recalcula.size ? 7000 : undefined);
 }
 
 // ─── CAMBIAR EL CONTRATO DE UNA CARGA ────────────────────────────────────────
@@ -15622,8 +15622,7 @@ async function cambiarContratoCarga(idx){
     accion: 'cambio de contrato', detalle: 'fila ' + row._sheetRow + ' - ' + (plan.actual || '(sin contrato)') + ' -> ' + plan.nuevo + ' - ' + plan.cambios.length + ' valor(es)' });
   _dataVersion++;
   await loadData();
-  if(formulas.length) alert('No toqué ' + formulas.join(', ') + ' porque tienen fórmula en la planilla.');
-  showToast('✓ Contrato cambiado a ' + plan.nuevo, 'ok');
+  showToast('✓ Contrato cambiado a ' + plan.nuevo + (formulas.length ? '. ' + formulas.join(', ') + ' se recalcula' + (formulas.length > 1 ? 'n' : '') + ' sola' + (formulas.length > 1 ? 's' : '') + ' en la planilla (tienen fórmula)' : ''), 'ok', formulas.length ? 7000 : undefined);
 }
 
 // ─── IMPORTAR VARIAS PLANILLAS DEL DESPACHANTE A LA VEZ ───────────────────────
