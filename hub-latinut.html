@@ -2103,7 +2103,11 @@ async function loadContacts(){
       pagoFwdBuz: _iPagoBuz >= 0 ? (row[_iPagoBuz]||'').toString().trim() : '',
       // A quien le llega el mail de n8n cuando una celda ya tiene otro dato del que trae el documento (columna Aviso_n8n)
       avisoN8n: _iAvisoN8n >= 0 ? siNo(row[_iAvisoN8n]) : false
-    })).filter(c=>c.email);
+    }));
+    // Para la regla de pago al forwarder valen todas las filas con empresa (una fila sin mail, como Interalmar, puede tener solo la regla).
+    // Como destinatarios de mails, solo las que tienen mail (igual que siempre).
+    window._contactosReglas = contacts.filter(c => c.empresa);
+    contacts = contacts.filter(c => c.email);
     console.log(`Loaded ${contacts.length} contacts`);
   }catch(e){console.error('Error loading contacts',e);}
 }
@@ -2180,10 +2184,10 @@ function grupoForwarder(v){
   const k = claveForwarder(v);
   return k === 'TRANSCARGO' ? 'DONE DEAL' : k;
 }
-function contactosDeForwarder(nombre){
+function contactosDeForwarder(nombre, lista){
   const k = grupoForwarder(nombre);
   if(!k) return [];
-  return contacts.filter(c => {
+  return (lista || contacts).filter(c => {
     const emp = String(c.empresa || '');
     if(k === 'DONE DEAL' && emp.toUpperCase().indexOf('TRANSCARGO') >= 0) return true;   // Done Deal = Transcargo
     return emp.split(/[\/,]/).map(p => grupoForwarder(p)).filter(p => p.length >= 3)
@@ -13808,7 +13812,7 @@ function plazoForwarder(row){
   if(!fwd) return { error: 'la carga no tiene forwarder en la columna "proveedor"' };
   if(window._pagoFwdCols && window._pagoFwdCols[negocioActivo]){
     const enc = ENC_PAGO_FWD[negocioActivo], campo = negocioActivo === 'buzaram' ? 'pagoFwdBuz' : 'pagoFwdAxt';
-    const vals = [...new Set(contactosDeForwarder(fwd).map(c => String(c[campo] || '').trim()).filter(Boolean))];
+    const vals = [...new Set(contactosDeForwarder(fwd, window._contactosReglas || contacts).map(c => String(c[campo] || '').trim()).filter(Boolean))];
     if(!vals.length) return { fwd, error: '"' + fwd + '" no tiene regla en la columna "' + enc + '" de CONTACTOS' };
     if(vals.length > 1) return { fwd, error: 'en CONTACTOS, "' + fwd + '" tiene reglas distintas en "' + enc + '" (' + vals.join(' y ') + ')' };
     const rg = leerReglaPagoFwd(vals[0]);
@@ -13819,7 +13823,7 @@ function plazoForwarder(row){
     const rb = PAGO_FWD_BUZARAM.find(x => x.re.test(fwd));
     if(rb) return { fwd, dias: rb.dias, base: 'ETD', fuente: 'regla de Buzaram para ' + rb.nombre };
   }
-  const vals = [...new Set(contactosDeForwarder(fwd).map(c => String(c.diasPagoFwd == null ? '' : c.diasPagoFwd).trim()).filter(Boolean))];
+  const vals = [...new Set(contactosDeForwarder(fwd, window._contactosReglas || contacts).map(c => String(c.diasPagoFwd == null ? '' : c.diasPagoFwd).trim()).filter(Boolean))];
   if(!vals.length) return { fwd, error: '"' + fwd + '" no tiene "' + ENC_DIAS_PAGO_FWD + '" en CONTACTOS' };
   if(vals.length > 1) return { fwd, error: 'en CONTACTOS, "' + fwd + '" tiene plazos distintos (' + vals.join(' y ') + ')' };
   const n = Number(vals[0].replace(',', '.'));
