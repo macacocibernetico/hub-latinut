@@ -873,7 +873,7 @@ tr:hover .col-acciones{background:var(--bg3);}
 .v-ahora{color:var(--ok);}
 .v-sin{color:var(--text3);font-style:italic;font-size:13px;}
 .v-mas{font-size:12px;color:var(--text3);cursor:help;}
-.confirm-overlay{z-index:200;}
+.confirm-overlay{z-index:400;}
 .confirm-overlay.hidden{display:none;}
 .confirm-box{background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-xl);padding:28px 32px;width:340px;max-width:95vw;box-shadow:0 20px 60px rgba(0,0,0,.2);text-align:center;}
 .confirm-icon{font-size:36px;margin-bottom:12px;}
@@ -3039,7 +3039,11 @@ function showConfirm(title, msg, opts){
     okBtn.textContent = okLabel;
     okBtn.style.background = peligro ? 'var(--danger)' : 'var(--accent)';
     okBtn.style.borderColor = peligro ? 'var(--danger)' : 'var(--accent)';
-    document.getElementById('confirm-overlay').classList.remove('hidden');
+    // La confirmacion va SIEMPRE adelante de todo. Los cuadros que se abren encima de la pagina (como el de tarifas del mail)
+    // tienen la misma altura y se agregan al final del body, asi que tapaban la confirmacion: parecia que el boton no hacia nada.
+    const ov = document.getElementById('confirm-overlay');
+    try{ if(ov && document.body && document.body.lastElementChild !== ov) document.body.appendChild(ov); }catch(e){}
+    ov.classList.remove('hidden');
   });
 }
 
@@ -11740,6 +11744,7 @@ async function copiarFormulasContrato(sid, filaNueva){
 
 // ─── VISTA TARIFARIO ─────────────────────────────────────────────────────────
 let tarifarioMes = '';        // '' = todos
+let tarifarioFwd = '';        // '' = todos; si no, la clave del forwarder (claveForwarder: "Done Deal" y "Done Deal FS" van juntos)
 let tarifarioBusqueda = '';
 
 // ─── TARIFAS DESDE EL MAIL DE TRANSCARGO ─────────────────────────────────────
@@ -12009,6 +12014,59 @@ async function tmCargar(){
 }
 
 function setTarifarioMes(v){ tarifarioMes = v; renderTarifario(); }
+function setTarifarioFwd(v){ tarifarioFwd = v; renderTarifario(); }
+// Las tarifas que se ven con los filtros de arriba (mes, forwarder y busqueda), en el orden de la tabla.
+function tarifasVisibles(){
+  const q = tarifarioBusqueda.trim().toLowerCase();
+  let v = tarifas.slice();
+  if(tarifarioMes) v = v.filter(t => String(t.mes) === String(tarifarioMes));
+  if(tarifarioFwd) v = v.filter(t => claveForwarder(t.forwarder) === tarifarioFwd);
+  if(q) v = v.filter(t => [t.destino, t.carrier, t.forwarder, t.pol, t.cnt].some(x => (x||'').toLowerCase().includes(q)));
+  // Orden: mes mas nuevo primero, despues destino
+  return v.sort((a,b) => (b.mes||0) - (a.mes||0) || normTar(a.destino).localeCompare(normTar(b.destino)));
+}
+// Forwarders para el filtro: uno por clave, con el nombre como esta escrito mas veces en el tarifario.
+function forwardersTarifario(){
+  const g = {};
+  tarifas.forEach(t => { const k = claveForwarder(t.forwarder); if(!k) return; const n = String(t.forwarder).trim(); (g[k] = g[k] || {})[n] = (g[k][n] || 0) + 1; });
+  return Object.keys(g).map(k => ({ clave: k, nombre: Object.keys(g[k]).sort((a, b) => g[k][b] - g[k][a])[0] })).sort((a, b) => a.nombre.localeCompare(b.nombre));
+}
+// Copiar lo que se ve: como tabla (para un mail) y como texto con tabuladores (para pegar en una planilla), con las mismas columnas que la hoja.
+function tablaTarifarioCopiable(lista){
+  const enc = ['FECHA','POL','DESTINO','CNT','FLETE','CARRIER','ALL IN','DIAS LIBRES','FORWARDER'];
+  const n = v => (v === '' || v === null || v === undefined || isNaN(v)) ? '' : String(Math.round(Number(v) * 100) / 100);
+  const filas = lista.map(t => [t.mes ? mesLegible(t.mes) : (t.fechaTxt || ''), t.pol || '', t.destino || '', t.cnt || '', n(t.flete), t.carrier || '', n(t.allIn), t.diasLibres || '', t.forwarder || '']);
+  const th = 'border:1px solid #c9d1de;padding:6px 10px;background:#f1f4fa;font-weight:bold;text-align:left;';
+  const td = 'border:1px solid #c9d1de;padding:6px 10px;';
+  const der = i => (i === 4 || i === 6) ? 'text-align:right;' : '';
+  const html = '<table style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:13px;"><thead><tr>' + enc.map((h, i) => '<th style="' + th + der(i) + '">' + h + '</th>').join('') + '</tr></thead><tbody>'
+    + filas.map(f => '<tr>' + f.map((c, i) => '<td style="' + td + der(i) + '">' + escH(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+  const texto = [enc.join('\t')].concat(filas.map(f => f.join('\t'))).join('\n');
+  return { html, texto, n: filas.length };
+}
+async function copiarTarifario(){
+  const lista = tarifasVisibles();
+  if(!lista.length){ showToast('No hay tarifas con ese filtro', 'info'); return; }
+  const t = tablaTarifarioCopiable(lista);
+  let ok = false;
+  try{
+    if(typeof ClipboardItem !== 'undefined' && navigator.clipboard && navigator.clipboard.write){
+      await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([t.html], { type: 'text/html' }), 'text/plain': new Blob([t.texto], { type: 'text/plain' }) })]);
+      ok = true;
+    }
+  }catch(e){ console.warn('Portapapeles (tarifario):', e); }
+  if(!ok){   // navegador sin ClipboardItem: se selecciona la tabla dibujada y se copia
+    try{
+      const box = document.createElement('div');
+      box.setAttribute('aria-hidden', 'true'); box.style.cssText = 'position:fixed;left:-9999px;top:0;';
+      box.innerHTML = t.html; document.body.appendChild(box);
+      const r = document.createRange(); r.selectNodeContents(box);
+      const sl = window.getSelection(); sl.removeAllRanges(); sl.addRange(r);
+      ok = document.execCommand('copy'); sl.removeAllRanges(); box.remove();
+    }catch(e){ console.warn('Copiar tarifario (respaldo):', e); }
+  }
+  showToast(ok ? '✓ Copiadas ' + t.n + ' tarifa' + (t.n === 1 ? '' : 's') + '. Pegalas en el mail o en la planilla.' : 'No pude copiar: probá de nuevo o desde otro navegador', ok ? 'ok' : 'err');
+}
 
 async function recargarTarifario(){
   showToast('Leyendo el tarifario...');
@@ -12037,20 +12095,15 @@ function renderTarifario(){
 
   // Agrupar por mes para el selector
   const meses = [...new Set(tarifas.map(t => t.mes).filter(Boolean))].sort((a,b) => b - a);
-  const q = tarifarioBusqueda.trim().toLowerCase();
-  let visibles = tarifas.slice();
-  if(tarifarioMes) visibles = visibles.filter(t => String(t.mes) === String(tarifarioMes));
-  if(q) visibles = visibles.filter(t =>
-    [t.destino, t.carrier, t.forwarder, t.pol, t.cnt].some(v => (v||'').toLowerCase().includes(q)));
-
-  // Orden: mes mas nuevo primero, despues destino
-  visibles.sort((a,b) => (b.mes||0) - (a.mes||0) || normTar(a.destino).localeCompare(normTar(b.destino)));
+  const fwds = forwardersTarifario();
+  if(tarifarioFwd && !fwds.some(f => f.clave === tarifarioFwd)) tarifarioFwd = '';   // cambiaste de negocio y ese forwarder no esta
+  const visibles = tarifasVisibles();
 
   const forwarders = [...new Set(tarifas.map(t => claveForwarder(t.forwarder)).filter(Boolean))];
   const destinos = [...new Set(tarifas.map(t => normTar(t.destino)))].length;
 
   let html = `<div class="stats-row">
-    <div class="stat-card"><div class="stat-label">Tarifas</div><div class="stat-value">${tarifas.length}</div><div class="stat-sub">${tarifarioMes?visibles.length+' en el mes elegido':'de todos los meses'}</div></div>
+    <div class="stat-card"><div class="stat-label">Tarifas</div><div class="stat-value">${tarifas.length}</div><div class="stat-sub">${tarifarioMes||tarifarioFwd?visibles.length+' con el filtro elegido':'de todos los meses'}</div></div>
     <div class="stat-card"><div class="stat-label">Destinos</div><div class="stat-value">${destinos}</div><div class="stat-sub">puertos distintos</div></div>
     <div class="stat-card"><div class="stat-label">Forwarders</div><div class="stat-value">${forwarders.length}</div><div class="stat-sub">${forwarders.join(', ')||'—'}</div></div>
     <div class="stat-card"><div class="stat-label">Último mes</div><div class="stat-value" style="font-size:19px">${mesLegible(meses[0])}</div><div class="stat-sub">el más reciente cargado</div></div>
@@ -12084,7 +12137,9 @@ function renderTarifario(){
               oninput="tarifarioBusqueda=this.value;if(this._t)clearTimeout(this._t);this._t=setTimeout(()=>{const v=this.value;renderTarifario();setTimeout(()=>{const el=document.getElementById('tarifario-search');if(el){el.focus();el.setSelectionRange(v.length,v.length);}},0);},300);"
               style="font-size:12px;font-family:var(--mono);padding:5px 10px 5px 30px;border-radius:8px;border:1px solid ${tarifarioBusqueda?'var(--accent)':'var(--border)'};background:var(--bg2);color:var(--text);width:210px;outline:none;">
           </div>
-          <select onchange="setTarifarioMes(this.value)" style="font-size:12px;font-family:var(--mono);padding:5px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg2);color:var(--text2);cursor:pointer;">${opts}</select>
+          <select onchange="setTarifarioMes(this.value)" aria-label="Mes" style="font-size:12px;font-family:var(--mono);padding:5px 8px;border-radius:8px;border:1px solid ${tarifarioMes?'var(--accent)':'var(--border)'};background:var(--bg2);color:var(--text2);cursor:pointer;">${opts}</select>
+          <select onchange="setTarifarioFwd(this.value)" aria-label="Forwarder" style="font-size:12px;font-family:var(--mono);padding:5px 8px;border-radius:8px;border:1px solid ${tarifarioFwd?'var(--accent)':'var(--border)'};background:var(--bg2);color:var(--text2);cursor:pointer;">${['<option value="">Todos los forwarders</option>'].concat(fwds.map(f => `<option value="${escH(f.clave)}" ${tarifarioFwd===f.clave?'selected':''}>${escH(f.nombre)}</option>`)).join('')}</select>
+          <button class="btn" style="font-size:12px;padding:5px 12px;" onclick="copiarTarifario()" title="Copia las tarifas que estás viendo (con el mes y el forwarder elegidos) para pegarlas en un mail o en una planilla">📋 Copiar (${visibles.length})</button>
           ${puertosSinNormalizar().length ? `<button class="btn" style="font-size:12px;padding:5px 12px;" onclick="normalizarPuertosTarifario()" title="Deja los puertos con la primera letra de cada palabra en mayúscula (Ho Chi Minh, Norfolk) los contenedores como 40' HC y las navieras (MSC, HAPAG-LLOYD...)">✨ Normalizar tarifario (${puertosSinNormalizar().length})</button>` : ''}
           <button class="btn" style="font-size:12px;padding:5px 12px;" onclick="recargarTarifario()">↻ Releer</button>
           <button class="btn" style="font-size:12px;padding:5px 12px;" onclick="tmAbrir()" title="Lee el mail mensual de Transcargo con las tarifas (el de ${negocioActivo === 'buzaram' ? 'Buzaram' : 'AXT'}), te las muestra y carga las que elijas">✉ Cargar del mail de Transcargo</button>
