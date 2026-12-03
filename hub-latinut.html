@@ -95,6 +95,8 @@ input:focus-visible,textarea:focus-visible{outline:2px solid rgba(0,113,227,.6);
 .nav-item .icon{width:16px;text-align:center;font-size:14px;}
 .nav-badge{margin-left:auto;background:var(--danger);color:#fff;font-size:11px;font-family:var(--mono);padding:1px 7px;border-radius:20px;font-weight:600;}
 .nav-badge.warn{background:var(--warn);}
+.nav-badge.tm{background:var(--info);}
+.alert-item.tm-alerta{border-left:4px solid var(--info)!important;background:color-mix(in srgb,var(--info) 8%,var(--bg2))!important;}
 .sidebar-footer{padding:14px 16px;border-top:1px solid var(--border);}
 .sheet-status{font-size:12px;color:var(--text3);font-family:var(--mono);display:flex;align-items:center;gap:6px;}
 .sheet-dot{width:6px;height:6px;border-radius:50%;background:var(--ok);flex-shrink:0;}
@@ -1774,6 +1776,7 @@ body{background:radial-gradient(760px 420px at 86% -12%,rgba(var(--lg-a-rgb),.05
       </div>
       <div class="nav-item" id="nav-tarifario" onclick="showView('tarifario')">
         <span class="icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 21c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1 .6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M19.4 20A11.6 11.6 0 0 0 21 14l-9-4-9 4c0 2.9.94 5.34 2.8 7.76"/><path d="M19 13V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v6"/><path d="M12 10v4M12 2v3"/></svg></span> Tarifario
+        <span class="nav-badge tm" id="badge-tarifario" style="display:none"></span>
       </div>
     </div>
     <div class="nav-section">
@@ -3379,6 +3382,8 @@ async function loadData(){
     _avisoColsCerrado = false;
     updateBadges();
     if(!window.__sinAutoGuardado && accessToken) mcRefrescarBadge().catch(() => {});
+    if(!window.__sinAutoGuardado && accessToken) tmRevisarPendiente().catch(e => console.warn('Aviso de tarifas:', e));
+    else tmBadge();
     // Con un formulario abierto (Nueva Carga o Editar Carga) no se redibuja: se borraria lo que estas escribiendo.
     if(!formularioAbierto()) renderView(currentView);
     Promise.all([
@@ -5762,7 +5767,8 @@ let _alertsCache = null, _alertsKey = '';
 function getAlerts(){
   // updateBadges, renderAlertas y las badges del bottom nav pedian esto por separado
   // y se recalculaba tres veces por render. Ahora se calcula una sola vez por carga.
-  const cacheKey = negocioActivo + '|' + allRows.length + '|' + _dataVersion;
+  const tmP = tmPendActivo();
+  const cacheKey = negocioActivo + '|' + allRows.length + '|' + _dataVersion + '|' + (tmP ? tmP.id : '');
   if(_alertsCache && _alertsKey === cacheKey) return _alertsCache;
 
   const alerts = [];
@@ -5925,6 +5931,17 @@ function getAlerts(){
       });
     }
   });
+
+  // Tarifas nuevas de Transcargo para el negocio abierto (nunca las del otro): no es de una carga.
+  if(tmP){
+    alerts.push({
+      level:'warning', subtype:'tarifario_mail', sinCarga:true, dETA:null,
+      title:`✉ Llegaron las tarifas de ${tmMesNombre(tmP.mes)} — ${negocioActivo==='buzaram'?'Buzaram':'AXT'}`,
+      meta:`«${String(tmP.asunto).replace(/&/g,'&amp;').replace(/</g,'&lt;')}» todavía no está cargado en el tarifario`,
+      tags:[{label:'Tarifario',cls:'vessel'}],
+      actions:[{label:'Ver y cargar', onclick:"showView('tarifario');tmAbrir()"}]
+    });
+  }
 
   // Sort: critical first, then by urgency
   const order = {critical:0, warning:1, info:2};
@@ -6092,6 +6109,7 @@ function renderAlertas(){
       {key:'pagare_firma',label:'Pagaré sin firma'},
       {key:'docs_pendientes',label:'Docs pendientes'},
       {key:'fc_atrasada',label:'FC que no llega'},
+      {key:'tarifario_mail',label:'Tarifas nuevas'},
     ],
     info:[
       {key:'pagare_envio',label:'Pagaré sin enviar'},
@@ -6140,12 +6158,12 @@ function renderAlertas(){
         return act.onclick ? `<button class="action-btn ${cls}" onclick="${act.onclick}">${act.label}</button>` : `<button class="action-btn ${cls}" onclick="openMailModal(${a.rowIdx},'${act.mailType}')">${act.label}</button>`;
       }).join('');
       const dN=a.dETA!==undefined?a.dETA:null;
-      const cobroFecha = fmtDate(a.detail?.cobro || getCobroFecha(filaPorIdx(a.rowIdx)));
+      const cobroFecha = a.sinCarga ? '' : fmtDate(a.detail?.cobro || getCobroFecha(filaPorIdx(a.rowIdx)));
       const cobroD = a.rowIdx !== undefined ? daysFrom(getCobroFecha(filaPorIdx(a.rowIdx))) : null;
       const cobroHtml = cobroFecha && cobroFecha !== '—' ? `<div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border);"><div style="font-size:14px;font-weight:600;color:var(--warn);font-family:var(--mono);">${cobroD!==null?cobroD+'d':'—'}</div><div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:1px;margin-top:1px;">cobro est.</div><div style="font-size:10px;color:var(--text3);margin-top:1px;">${cobroFecha}</div></div>` : '';
       const rightHtml=dN!==null?`<div class="alert-right"><div class="days-badge ${daysClass(dN)}">${dN<0?'+'+Math.abs(dN):dN}</div><div class="days-label">días ETA</div>${cobroHtml}</div>`:(cobroHtml?`<div class="alert-right">${cobroHtml}</div>`:'');
       const l=a.logistics||{};
-      const logHtml=`<div class="alert-logistics">
+      const logHtml=a.sinCarga?'':`<div class="alert-logistics">
         <div class="log-item"><span class="log-label">Containers:</span><span class="log-value">${l.containers||'—'}</span></div>
         <div class="log-item"><span class="log-label">Booking:</span><span class="log-value">${l.booking||'—'}</span></div>
         <div class="log-item"><span class="log-label">BL:</span><span class="log-value">${l.bl||'—'}</span></div>
@@ -6156,7 +6174,7 @@ function renderAlertas(){
       const quickActionsHtml=a.rowIdx!==undefined?buildQuickActions(a.rowIdx):''
       const telexHtml=a.telexStatus?`<div style="margin-bottom:8px;font-family:var(--mono);font-size:12px;color:var(--info);">📋 TELEX: ${a.telexStatus}</div>`:'';
       const recHtml=a.recInfo?`<div class="alert-reclamo">⚠ Reclamado ${a.recInfo.count} vez${a.recInfo.count>1?'es':''} · último ${a.recInfo.timeStr} — sin respuesta</div>`:'';
-      html+=`<div class="alert-item ${a.level}"><div class="alert-dot ${a.level}"></div>
+      html+=`<div class="alert-item ${a.level}${a.sinCarga?' tm-alerta':''}"><div class="alert-dot ${a.level}"></div>
         <div class="alert-body">
           <div class="alert-title">${a.title}</div>
           <div class="alert-meta">${a.meta}</div>
@@ -11724,6 +11742,272 @@ async function copiarFormulasContrato(sid, filaNueva){
 let tarifarioMes = '';        // '' = todos
 let tarifarioBusqueda = '';
 
+// ─── TARIFAS DESDE EL MAIL DE TRANSCARGO ─────────────────────────────────────
+// Transcargo manda todos los meses "AXT - Tarifario Transcargo Diciembre 2026" y otro igual "Buzaram - ...". Trae:
+//   - una tabla FECHA · POL · DESTINO · CNT · FLETE · CARRIER · ALL IN · DIAS LIBRES (en el texto del mail queda una celda por linea);
+//   - un bloque "Via Chile, formato ALL IN" (Norfolk: Maersk: USD 5990 ...): van con POL CHILE, solo ALL IN.
+// El negocio sale del ASUNTO ("AXT - ..." / "Buzaram - ..."): se buscan solo los del negocio abierto, nunca los del otro.
+// Se lee sin IA (el formato es fijo). Nada se escribe hasta confirmar: las nuevas se agregan al final de la hoja Tarifario;
+// las que ya estan iguales se saltean; las que estan con otro precio se muestran y se reemplazan solo si las tildas.
+let _tm = null;   // { mails, mail, filas: [{ t, estado, existente, tildada }] }
+const TM_MESES = { enero:1, febrero:2, marzo:3, abril:4, mayo:5, junio:6, julio:7, agosto:8, septiembre:9, setiembre:9, octubre:10, noviembre:11, diciembre:12 };
+function tmMesDeAsunto(a){
+  const m = String(a || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\s+(\d{4})\b/);
+  return m ? Number(m[2]) * 100 + TM_MESES[m[1]] : null;
+}
+const tmUsd = v => { const n = parseSheetNum(String(v || '').replace(/usd/i, '').trim()); return isNaN(n) ? '' : n; };
+// Lee el texto del mail. Devuelve { filas: [{ fechaTxt, mes, pol, destino, cnt, flete, carrier, allIn, diasLibres }], avisos }.
+function leerTarifarioTranscargo(texto, asunto){
+  const lineas = String(texto || '').replace(/\r/g, '').split('\n').map(x => x.trim()).filter(Boolean);
+  const N = x => normTar(x);
+  const filas = [], avisos = [];
+  const mesAsunto = tmMesDeAsunto(asunto);
+  // 1) la tabla: encabezados uno por linea, despues grupos del mismo tamaño
+  const iF = lineas.findIndex((x, i) => N(x) === 'FECHA' && N(lineas[i + 1] || '') === 'POL');
+  if(iF >= 0){
+    const enc = [];
+    for(let j = iF; j < lineas.length && enc.length < 10; j++){
+      const k = N(lineas[j]);
+      if(['FECHA','POL','DESTINO','CNT','FLETE','CARRIER','ALL IN','DIAS LIBRES','FORWARDER'].indexOf(k) < 0) break;
+      enc.push(k);
+    }
+    const ix = k => enc.indexOf(k);
+    for(let j = iF + enc.length; j + enc.length <= lineas.length; j += enc.length){
+      const g = lineas.slice(j, j + enc.length), mes = mesTarifa(g[ix('FECHA')]);
+      if(!mes) break;   // se termino la tabla (firma, saludo...)
+      filas.push({ mes, pol: g[ix('POL')] || '', destino: g[ix('DESTINO')] || '', cnt: g[ix('CNT')] || '', flete: tmUsd(g[ix('FLETE')]),
+        carrier: g[ix('CARRIER')] || '', allIn: ix('ALL IN') >= 0 ? tmUsd(g[ix('ALL IN')]) : '', diasLibres: ix('DIAS LIBRES') >= 0 ? g[ix('DIAS LIBRES')] : '' });
+    }
+    if(mesAsunto && filas.some(f => f.mes !== mesAsunto)) avisos.push('Hay tarifas de un mes distinto al del asunto (' + mesLegible(mesAsunto) + '): revisalas.');
+  } else avisos.push('No encontré la tabla de tarifas (FECHA · POL · DESTINO…) en el mail.');
+  // 2) "Via Chile, formato ALL IN": destino con ":" y debajo "Naviera: USD 5990"
+  const iC = lineas.findIndex(x => /^v[ií]a chile/i.test(x));
+  if(iC >= 0){
+    const mesC = mesAsunto || (filas[0] && filas[0].mes) || null;
+    let destino = '';
+    for(let j = iC + 1; j < lineas.length; j++){
+      const x = lineas[j];
+      const d = x.match(/^([A-Za-zÁÉÍÓÚáéíóúñÑ .'-]+):\s*$/);
+      const t = x.match(/^([A-Za-zÁÉÍÓÚáéíóúñÑ .&'-]+):\s*USD\s*([\d.,]+)\s*$/i);
+      if(d){ destino = d[1].trim(); continue; }
+      if(t && destino){ filas.push({ mes: mesC, pol: 'CHILE', destino, cnt: '40', flete: '', carrier: t[1].trim(), allIn: tmUsd(t[2]), diasLibres: '', viaChile: true }); continue; }
+      break;   // termino el bloque (Round trip, seguro, gastos...: no son tarifas)
+    }
+    if(!mesC) avisos.push('No sé de qué mes son las tarifas vía Chile.');
+  }
+  filas.forEach(f => { f.destino = normalizarPuerto(f.destino); f.pol = normalizarPol(f.pol) || 'BUE'; f.cnt = normalizarCnt(f.cnt); f.carrier = normalizarNaviera(f.carrier); f.fechaTxt = f.mes ? mesLegible(f.mes) : ''; });
+  return { filas, avisos };
+}
+// El forwarder como ya esta escrito en el tarifario para Transcargo / Done Deal (el mas usado); si no hay ninguno, "Done Deal / Done Deal FS".
+function tmForwarder(){
+  const c = {}; tarifas.forEach(t => { const f = String(t.forwarder || '').trim(); if(f && /done\s*deal|transcargo/i.test(f)) c[f] = (c[f] || 0) + 1; });
+  const k = Object.keys(c).sort((a, b) => c[b] - c[a]);
+  return k[0] || 'Done Deal / Done Deal FS';
+}
+// Que pasa con cada tarifa leida: nueva, ya esta igual, o esta con otro precio (misma fecha, POL, destino, naviera y forwarder Transcargo).
+function tmCompararConTarifario(filas, fwd){
+  return filas.map(t => {
+    const ex = tarifas.find(x => x.mes === t.mes && polIgual(x.pol, t.pol) && coincideTexto(x.destino, t.destino) && coincideNaviera(x.carrier, t.carrier)
+      && (!x.forwarder || mismoForwarder(fwd, x.forwarder)));
+    const num = v => (v === '' || v === undefined || v === null || isNaN(v)) ? null : Math.round(Number(v) * 100) / 100;
+    if(!ex) return { t, estado: 'nueva', tildada: !!t.mes };
+    const igual = num(ex.flete) === num(t.flete) && num(ex.allIn) === num(t.allIn) && (!t.diasLibres || String(ex.diasLibres || '').trim() === String(t.diasLibres).trim());
+    return { t, estado: igual ? 'igual' : 'distinta', existente: ex, tildada: false };
+  });
+}
+// El negocio de un mail de tarifas sale SOLO del comienzo del asunto: "AXT - Tarifario..." o "Buzaram - Tarifario...".
+// Si el asunto nombra tambien al otro negocio no se toma para ninguno (se revisa a mano): nunca se adivina.
+function tmEsDelNegocio(asunto, negKey){
+  const a = String(asunto || '');
+  const neg = negKey === 'buzaram' ? 'Buzaram' : 'AXT', otro = negKey === 'buzaram' ? 'AXT' : 'Buzaram';
+  if(!new RegExp('^\\s*(?:(?:re|rv|fw|fwd)\\s*:\\s*)*' + neg + '\\s*-\\s*Tarifario', 'i').test(a)) return false;
+  return !new RegExp('\\b' + otro + '\\b', 'i').test(a);
+}
+async function tmAbrir(){
+  if(!accessToken){ alert('Conectate con Google primero.'); return; }
+  const neg = negocioActivo === 'buzaram' ? 'Buzaram' : 'AXT';
+  showToast('Buscando el mail de Transcargo…');
+  try{
+    const lista = await gmailJson('messages?maxResults=10&q=' + encodeURIComponent('from:transcargoarg.com subject:"Tarifario Transcargo" newer_than:200d'));
+    const metas = await Promise.all((lista.messages || []).map(m => gmailJson('messages/' + m.id + '?format=metadata&metadataHeaders=Subject')));
+    // Solo los del negocio abierto: el asunto empieza con "AXT -" o "Buzaram -". Nunca se carga el tarifario de un negocio en el otro.
+    const mails = metas.map(m => ({ id: m.id, asunto: mcCabecera(m, 'Subject'), fechaMs: Number(m.internalDate) || 0 }))
+      .filter(m => tmEsDelNegocio(m.asunto, negocioActivo))
+      .sort((a, b) => b.fechaMs - a.fechaMs);
+    if(!mails.length){ alert('No encontré mails "' + neg + ' - Tarifario Transcargo" en los últimos meses.'); return; }
+    _tm = { mails, neg };
+    await tmLeerMail(mails[0].id);
+  }catch(e){ alert('No pude leer el mail de Transcargo: ' + e.message); }
+}
+// ── Aviso de tarifas nuevas ──
+// Al sincronizar se mira si llego el ultimo "AXT - Tarifario Transcargo [Mes] [Año]" (o el de Buzaram, segun el negocio abierto) y si
+// ese mes todavia no tiene tarifas de Transcargo / Done Deal en la hoja Tarifario de ESA planilla. Si faltan: alerta en Alertas,
+// cartel en Tarifario y numerito en el menu. Solo lee, no escribe nada. Nunca mira el mail ni la planilla del otro negocio.
+let _tmPend = null;   // { neg: 'axt'|'buzaram', id, asunto, mes }
+const TM_FWD_RE = /done\s*deal|transcargo/i;
+function tmPendActivo(){ return _tmPend && _tmPend.neg === negocioActivo ? _tmPend : null; }
+function tmMesNombre(mes){
+  const n = Object.keys(TM_MESES).find(k => k !== 'setiembre' && TM_MESES[k] === mes % 100);
+  return n ? n[0].toUpperCase() + n.slice(1) + ' ' + Math.floor(mes / 100) : mesLegible(mes);
+}
+// true = ese mes ya tiene tarifas de Transcargo; false = no tiene; null = no se pudo leer (no se avisa nada)
+async function tmMesYaCargado(sid, mes){
+  try{
+    const r = await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + sid + '/values/' + encodeURIComponent(HOJA_TARIFARIO + '!A1:L500'), { headers: { Authorization: 'Bearer ' + accessToken } });
+    if(!r.ok) return null;
+    const filas = (await r.json()).values || [];
+    const H = (filas[0] || []).map(normTar);
+    const cF = H.indexOf('FECHA'), cW = H.indexOf('FORWARDER');
+    if(cF < 0) return null;
+    return filas.slice(1).some(f => f && mesTarifa(f[cF]) === mes && (cW < 0 || TM_FWD_RE.test(String(f[cW] || ''))));
+  }catch(e){ return null; }
+}
+async function tmRevisarPendiente(){
+  if(!accessToken) return null;
+  const negKey = negocioActivo;
+  const sid = getNegocioConfig().sheetId || cfg.sheetId;
+  const lista = await gmailJson('messages?maxResults=10&q=' + encodeURIComponent('from:transcargoarg.com subject:"Tarifario Transcargo" newer_than:60d'));
+  const metas = await Promise.all((lista.messages || []).map(m => gmailJson('messages/' + m.id + '?format=metadata&metadataHeaders=Subject')));
+  const mail = metas.map(m => ({ id: m.id, asunto: mcCabecera(m, 'Subject'), fechaMs: Number(m.internalDate) || 0 }))
+    .filter(m => tmEsDelNegocio(m.asunto, negKey) && tmMesDeAsunto(m.asunto))
+    .sort((a, b) => b.fechaMs - a.fechaMs)[0];
+  let pend = null;
+  if(mail && sid){
+    const mes = tmMesDeAsunto(mail.asunto);
+    if((await tmMesYaCargado(sid, mes)) === false) pend = { neg: negKey, id: mail.id, asunto: mail.asunto, mes };
+  }
+  if(negocioActivo !== negKey) return null;   // cambiaste de negocio mientras se buscaba: no se muestra
+  const antes = _tmPend && _tmPend.neg === negKey ? _tmPend.id : '';
+  _tmPend = pend;
+  tmBadge();
+  if((pend ? pend.id : '') !== antes){
+    _dataVersion++; updateBadges();
+    if(currentView === 'alertas' || currentView === 'tarifario') renderView(currentView);
+  }
+  return pend;
+}
+function tmBadge(){
+  const b = document.getElementById('badge-tarifario'); if(!b) return;
+  const p = tmPendActivo();
+  b.textContent = p ? '1' : ''; b.style.display = p ? '' : 'none';
+  b.title = p ? 'Llegaron las tarifas de ' + tmMesNombre(p.mes) + ': falta cargarlas' : '';
+}
+function tmBannerHtml(){
+  const p = tmPendActivo(); if(!p) return '';
+  const esc = t => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  return `<div class="tm-aviso" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;padding:12px 14px;border-radius:var(--radius-lg);border:1px solid var(--border);border-left:4px solid var(--info);background:color-mix(in srgb,var(--info) 8%,var(--bg2));color:var(--text);">
+    <div style="flex:1;min-width:200px;"><div style="font-weight:600;">✉ Llegaron las tarifas de ${tmMesNombre(p.mes)} para ${p.neg === 'buzaram' ? 'Buzaram' : 'AXT'}</div>
+    <div style="font-size:12px;color:var(--text2);margin-top:2px;">«${esc(p.asunto)}» todavía no está en este tarifario.</div></div>
+    <button class="btn primary" style="font-size:12px;padding:5px 12px;" onclick="tmAbrir()">Ver y cargar</button></div>`;
+}
+// Despues de cargar: si ese mes ya quedo en el tarifario, se apaga el aviso.
+function tmApagarSiCargado(){
+  const p = tmPendActivo();
+  if(p && tarifas.some(t => t.mes === p.mes && TM_FWD_RE.test(String(t.forwarder || '')))){ _tmPend = null; tmBadge(); _dataVersion++; updateBadges(); }
+}
+async function tmLeerMail(id){
+  const m = _tm.mails.find(x => x.id === id); if(!m) return;
+  const full = await gmailJson('messages/' + id + '?format=full');
+  const o = mcPartes(full.payload, { textos: [], htmls: [], adjuntos: [] });
+  // Texto plano; si el mail solo trae HTML, cada celda de la tabla va en su propia linea
+  const texto = o.textos.join('\n').trim() || o.htmls.join('\n').replace(/<\/(td|th)>/gi, '\n').replace(/<(br|\/p|\/div|\/tr|\/li)[^>]*>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
+  const r = leerTarifarioTranscargo(texto, m.asunto);
+  const fwd = tmForwarder();
+  r.filas.forEach(f => { f.forwarder = fwd; });
+  _tm.mail = m; _tm.fwd = fwd; _tm.avisos = r.avisos; _tm.filas = tmCompararConTarifario(r.filas, fwd);
+  tmPintar();
+}
+function tmPintar(){
+  cerrarTm();
+  const esc = t => String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const n$ = v => (v === '' || v === null || v === undefined || isNaN(v)) ? '—' : 'USD ' + Number(v).toLocaleString('es-AR');
+  const fs = _tm.filas, nN = fs.filter(f => f.estado === 'nueva').length, nI = fs.filter(f => f.estado === 'igual').length, nD = fs.filter(f => f.estado === 'distinta').length;
+  const otros = _tm.mails.length > 1 ? '<select onchange="tmLeerMail(this.value)" class="config-input" style="max-width:340px;">' + _tm.mails.map(m => '<option value="' + m.id + '"' + (m.id === _tm.mail.id ? ' selected' : '') + '>' + esc(m.asunto) + '</option>').join('') + '</select>' : '';
+  const est = f => f.estado === 'nueva' ? '<span style="color:var(--ok);font-weight:600;">Nueva</span>'
+    : f.estado === 'igual' ? '<span class="fe-sub">Ya está (fila ' + f.existente._sheetRow + ')</span>'
+    : '<span style="color:var(--warn);font-weight:600;">Distinta</span><div class="fe-sub">fila ' + f.existente._sheetRow + ': flete ' + n$(f.existente.flete) + ' · all in ' + n$(f.existente.allIn) + (f.existente.diasLibres ? ' · ' + esc(f.existente.diasLibres) + ' días' : '') + '</div>';
+  const filas = fs.map((f, i) => '<tr><td>' + (f.estado === 'igual' ? '' : '<input type="checkbox" ' + (f.tildada ? 'checked ' : '') + 'onchange="_tm.filas[' + i + '].tildada=this.checked;tmResumen()" aria-label="Cargar esta tarifa">') + '</td>'
+    + '<td>' + esc(f.t.fechaTxt) + '</td><td>' + esc(f.t.pol) + '</td><td>' + esc(f.t.destino) + '</td><td>' + esc(f.t.cnt) + '</td><td style="text-align:right;">' + n$(f.t.flete) + '</td><td>' + esc(f.t.carrier) + '</td><td style="text-align:right;">' + n$(f.t.allIn) + '</td><td>' + esc(f.t.diasLibres || '—') + '</td><td>' + est(f) + '</td></tr>').join('');
+  const o = document.createElement('div');
+  o.id = 'tm-overlay'; o.className = 'fe-ov';
+  o.innerHTML = '<div class="fe-box" role="dialog" aria-label="Tarifas del mail de Transcargo"><div class="fe-cab"><b>Tarifas del mail de Transcargo · ' + esc(_tm.neg) + '</b>'
+    + '<p>' + esc(_tm.mail.asunto) + ' · ' + fs.length + ' tarifas: <b>' + nN + ' nuevas</b>, ' + nI + ' que ya están iguales y ' + nD + ' que están con otro precio (estas se reemplazan solo si las tildás). Se cargan en la hoja ' + HOJA_TARIFARIO + ' de ' + esc(_tm.neg) + ' con forwarder «' + esc(_tm.fwd) + '». Las de vía Chile van con POL CHILE y solo ALL IN. Las que se carguen quedan con la letra en azul en la planilla. Nada se escribe hasta que apretás "Cargar".</p>'
+    + (_tm.avisos.length ? '<p style="color:var(--warn);">⚠ ' + _tm.avisos.map(esc).join(' · ') + '</p>' : '') + otros + '</div>'
+    + '<div class="fe-sc"><table class="fe-tab"><thead><tr><th></th><th>Fecha</th><th>POL</th><th>Destino</th><th>CNT</th><th>Flete</th><th>Carrier</th><th>All in</th><th>Días libres</th><th>Estado</th></tr></thead><tbody>' + filas + '</tbody></table></div>'
+    + '<div class="fe-pie"><span id="tm-resumen" class="fe-sub"></span><span style="flex:1"></span><button class="btn" onclick="cerrarTm()">Cancelar</button><button class="btn primary" id="tm-aplicar" onclick="tmCargar()">Cargar</button></div></div>';
+  o.onclick = e => { if(e.target === o) cerrarTm(); };
+  document.body.appendChild(o);
+  tmResumen();
+}
+function cerrarTm(){ const o = document.getElementById('tm-overlay'); if(o && o.parentNode) o.parentNode.removeChild(o); }
+function tmResumen(){
+  const el = document.getElementById('tm-resumen'); if(!el || !_tm) return;
+  const nuevas = _tm.filas.filter(f => f.tildada && f.estado === 'nueva').length, reemp = _tm.filas.filter(f => f.tildada && f.estado === 'distinta').length;
+  el.textContent = nuevas + ' para agregar' + (reemp ? ' · ' + reemp + ' para reemplazar' : '');
+  const b = document.getElementById('tm-aplicar'); if(b) b.textContent = (nuevas + reemp) ? 'Cargar (' + (nuevas + reemp) + ')' : 'Cargar';
+}
+// Las tarifas que carga el hub solo quedan con la letra AZUL en la planilla (pedido del usuario: "para saber que fueron las
+// automaticas"); despues el usuario las pasa a negro a mano. Solo cambia el color de la letra, no el fondo ni los numeros.
+const TM_AZUL = { red: 0.08, green: 0.36, blue: 0.85 };
+async function tmPintarAzul(sid, filasHoja){
+  const fs = [...new Set(filasHoja.filter(n => n > 0))];
+  if(!fs.length) return true;
+  try{
+    const r0 = await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + sid + '?fields=sheets.properties', { headers: { Authorization: 'Bearer ' + accessToken } });
+    if(!r0.ok) return false;
+    const h = ((await r0.json()).sheets || []).find(x => String((x.properties || {}).title || '').trim().toLowerCase() === HOJA_TARIFARIO.toLowerCase());
+    if(!h) return false;
+    const gid = h.properties.sheetId;
+    const requests = fs.map(f => ({ repeatCell: { range: { sheetId: gid, startRowIndex: f - 1, endRowIndex: f, startColumnIndex: 0, endColumnIndex: CAMPOS_TARIFA.length },
+      cell: { userEnteredFormat: { textFormat: { foregroundColor: TM_AZUL } } }, fields: 'userEnteredFormat.textFormat.foregroundColor' } }));
+    const r = await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + sid + ':batchUpdate', { method: 'POST', headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' }, body: JSON.stringify({ requests }) });
+    return r.ok;
+  }catch(e){ console.warn('tmPintarAzul:', e); return false; }
+}
+// "Tarifario!A64:I69" -> [64, 65, ..., 69]
+function tmFilasDeRango(rango){
+  const m = String(rango || '').match(/!A(\d+)(?::[A-Z]+(\d+))?$/);
+  if(!m) return [];
+  const a = Number(m[1]), b = Number(m[2] || m[1]), out = [];
+  for(let i = a; i <= b && out.length < 500; i++) out.push(i);
+  return out;
+}
+const tmFilaHoja = t => CAMPOS_TARIFA.map(c => c.k === 'fechaTxt' ? (t.fechaTxt ? "'" + t.fechaTxt : '') : (t[c.k] === undefined || t[c.k] === null ? '' : t[c.k]));
+async function tmCargar(){
+  if(!_tm) return;
+  const nuevas = _tm.filas.filter(f => f.tildada && f.estado === 'nueva'), reemp = _tm.filas.filter(f => f.tildada && f.estado === 'distinta');
+  if(!nuevas.length && !reemp.length){ showToast('No tildaste ninguna tarifa', 'info'); return; }
+  const esc = t => String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const lin = f => '<div>' + esc(f.t.fechaTxt) + ' · ' + esc(f.t.pol) + ' · ' + esc(f.t.destino) + ' · ' + esc(f.t.carrier) + ' · flete ' + esc(f.t.flete === '' ? '—' : f.t.flete) + ' · all in ' + esc(f.t.allIn === '' ? '—' : f.t.allIn) + (f.estado === 'distinta' ? ' <i>(reemplaza la fila ' + f.existente._sheetRow + ')</i>' : '') + '</div>';
+  const ok = await showConfirm('Cargar tarifas de Transcargo', 'Se escribe en la hoja ' + HOJA_TARIFARIO + ' de ' + _tm.neg + ': ' + nuevas.length + ' fila' + (nuevas.length === 1 ? '' : 's') + ' nueva' + (nuevas.length === 1 ? '' : 's') + ' al final' + (reemp.length ? ' y ' + reemp.length + ' reemplazada' + (reemp.length === 1 ? '' : 's') : '') + '.',
+    { icono: '🚢', okLabel: 'Cargar', detalle: nuevas.concat(reemp).slice(0, 30).map(lin).join('') });
+  if(!ok) return;
+  const nc = getNegocioConfig(), sid = nc.sheetId || cfg.sheetId, hd = { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' };
+  const azules = [];
+  try{
+    if(nuevas.length){
+      const r = await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + sid + '/values/' + encodeURIComponent(HOJA_TARIFARIO + '!A:I') + ':append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS',
+        { method: 'POST', headers: hd, body: JSON.stringify({ values: nuevas.map(f => tmFilaHoja(f.t)) }) });
+      if(!r.ok){ alert('No se pudo escribir en la hoja ' + HOJA_TARIFARIO + ' (HTTP ' + r.status + '). No se cargó nada.'); return; }
+      let rj = {}; try{ rj = await r.json(); }catch(e){ rj = {}; }
+      tmFilasDeRango(((rj || {}).updates || {}).updatedRange).forEach(n => azules.push(n));
+    }
+    reemp.forEach(f => azules.push(f.existente._sheetRow));
+    if(reemp.length){
+      const data = reemp.map(f => ({ range: HOJA_TARIFARIO + '!A' + f.existente._sheetRow + ':I' + f.existente._sheetRow, values: [tmFilaHoja(f.t)] }));
+      const r2 = await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + sid + '/values:batchUpdate', { method: 'POST', headers: hd, body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data }) });
+      if(!r2.ok){ alert('Se agregaron las nuevas, pero no se pudieron reemplazar las distintas (HTTP ' + r2.status + ').'); }
+    }
+    const pintadas = await tmPintarAzul(sid, azules);
+    await appendLog({ customer: '', accion: 'tarifario: carga desde mail de Transcargo', detalle: _tm.mail.asunto + ' · ' + nuevas.length + ' nuevas' + (reemp.length ? ', ' + reemp.length + ' reemplazadas (filas ' + reemp.map(f => f.existente._sheetRow).join(', ') + ')' : '') }).catch(() => {});
+    cerrarTm();
+    showToast('✓ ' + nuevas.length + ' tarifa' + (nuevas.length === 1 ? '' : 's') + ' agregada' + (nuevas.length === 1 ? '' : 's') + (reemp.length ? ' y ' + reemp.length + ' reemplazada' + (reemp.length === 1 ? '' : 's') : '') + ' en el tarifario de ' + _tm.neg + (pintadas ? ', con la letra en azul' : ' (no pude ponerlas en azul: quedaron con el formato de la hoja)'), 'ok', 7000);
+    await loadTarifario();
+    tmApagarSiCargado();
+    if(currentView === 'tarifario') renderTarifario();
+  }catch(e){ alert('No se pudo cargar: ' + e.message); }
+}
+
 function setTarifarioMes(v){ tarifarioMes = v; renderTarifario(); }
 
 async function recargarTarifario(){
@@ -11785,6 +12069,7 @@ function renderTarifario(){
     </div>`;
   }
 
+  html += tmBannerHtml();
   const opts = ['<option value="">Todos los meses</option>']
     .concat(meses.map(m => `<option value="${m}" ${String(tarifarioMes)===String(m)?'selected':''}>${mesLegible(m)}</option>`)).join('');
 
@@ -11802,6 +12087,7 @@ function renderTarifario(){
           <select onchange="setTarifarioMes(this.value)" style="font-size:12px;font-family:var(--mono);padding:5px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg2);color:var(--text2);cursor:pointer;">${opts}</select>
           ${puertosSinNormalizar().length ? `<button class="btn" style="font-size:12px;padding:5px 12px;" onclick="normalizarPuertosTarifario()" title="Deja los puertos con la primera letra de cada palabra en mayúscula (Ho Chi Minh, Norfolk) los contenedores como 40' HC y las navieras (MSC, HAPAG-LLOYD...)">✨ Normalizar tarifario (${puertosSinNormalizar().length})</button>` : ''}
           <button class="btn" style="font-size:12px;padding:5px 12px;" onclick="recargarTarifario()">↻ Releer</button>
+          <button class="btn" style="font-size:12px;padding:5px 12px;" onclick="tmAbrir()" title="Lee el mail mensual de Transcargo con las tarifas (el de ${negocioActivo === 'buzaram' ? 'Buzaram' : 'AXT'}), te las muestra y carga las que elijas">✉ Cargar del mail de Transcargo</button>
           <button class="btn primary" style="font-size:12px;padding:5px 12px;" onclick="nuevaTarifa()">＋ Nueva tarifa</button>
         </div>
       </div>
