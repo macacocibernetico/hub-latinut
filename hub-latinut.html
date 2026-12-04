@@ -4448,8 +4448,8 @@ function origenMesTarifa(row){
 // con que comparar y el hub no dice nada.
 function tarifaPara(row){
   if(!tarifas.length) return null;
-  const destino = row[COL.PORT], carrier = row[COL.SHIPPING];
-  let candidatas = tarifas.filter(t => coincideTexto(t.destino, destino) && coincideNaviera(t.carrier, carrier));
+  const destino = row[COL.PORT];
+  let candidatas = tarifas.filter(t => coincideTexto(t.destino, destino) && navieraSirve(t, row));
   if(!candidatas.length) return null;
   // Si la carga tiene forwarder, solo sirve la tarifa de ESE forwarder (el mismo mes puede tener la de Done Deal y la de
   // Pluscargo para el mismo destino y naviera). Antes se tomaba la primera que apareciera: una carga de Pluscargo se comparaba
@@ -4466,12 +4466,22 @@ function tarifaPara(row){
   // referencia (Buenos Aires).
   const pol = polDeCarga(row);
   for(const m of meses){
-    const delMes = candidatas.filter(t => t.mes === m && (!pol || polIgual(t.pol, pol)));
+    const delMes0 = candidatas.filter(t => t.mes === m && (!pol || polIgual(t.pol, pol)));
+    const conNav = delMes0.filter(t => !tarifaSinNaviera(t)), delMes = conNav.length ? conNav : delMes0;   // la de la naviera exacta gana
     if(delMes.length) return pol ? delMes[0] : (delMes.find(esPolBase) || delMes[0]);
   }
   return null;
 }
 
+// Tarifa SIN naviera (ej. Pluscargo pasa solo destino y ALL IN): vale para cualquier naviera, pero SOLO para cargas de ese mismo
+// forwarder. Si la carga no dice el forwarder, o la tarifa no lo dice, no se usa (no se adivina).
+function tarifaSinNaviera(t){ const c = String((t && t.carrier) || '').trim(); return !c || /^[-–—]+$/.test(c); }
+function navieraSirve(t, row){
+  if(coincideNaviera(t.carrier, row[COL.SHIPPING])) return true;
+  if(!tarifaSinNaviera(t) || !String(t.forwarder || '').trim()) return false;
+  const fwd = forwarderDeTarifa(row);
+  return !!fwd && mismoForwarder(fwd, t.forwarder);
+}
 // Forwarder de la carga para elegir la tarifa (vacio o "-" = no se sabe, y entonces vale cualquiera)
 function forwarderDeTarifa(row){
   const f = typeof forwarderDeFila === 'function' ? forwarderDeFila(row) : '';
@@ -4493,13 +4503,14 @@ function polDeCarga(row){
 // Va descartando en el mismo orden que tarifaPara: destino, naviera, mes, POL, forwarder.
 function motivoSinTarifa(row){
   const destino = (row[COL.PORT] || '').toString().trim(), nav = (row[COL.SHIPPING] || '').toString().trim();
-  if(!destino || !nav) return 'A la carga le falta ' + (!destino ? 'el destino (Port)' : 'la naviera (Shipping Line)') + '.';
+  if(!destino) return 'A la carga le falta el destino (Port).';
   const uniq = a => [...new Set(a.filter(Boolean))];
   const lista = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1] : (a[0] || '');
-  const navN = normalizarNaviera(nav);
+  const navN = nav ? normalizarNaviera(nav) : (forwarderDeTarifa(row) || 'La carga');
   const aDest = tarifas.filter(t => coincideTexto(t.destino, destino));
   if(!aDest.length) return 'En el TARIFARIO no hay ninguna tarifa a ' + destino + '.';
-  const deNav = aDest.filter(t => coincideNaviera(t.carrier, nav));
+  const deNav = aDest.filter(t => navieraSirve(t, row));
+  if(!deNav.length && !nav) return 'A la carga le falta la naviera (Shipping Line).';
   if(!deNav.length) return 'A ' + destino + ' hay tarifas de ' + lista(uniq(aDest.map(t => normalizarNaviera(t.carrier)))) + ', pero de ' + navN + ' no hay ninguna.';
   const meses = mesesDeCarga(row);
   if(!meses.length) return 'La carga no tiene fecha de consolidación ni ETD: no se sabe de qué mes tomar la tarifa.';
@@ -4537,7 +4548,7 @@ function tarifasAlternativas(row){
   const base = tarifaPara(row);
   if(!base) return [];
   return tarifas.filter(t => t !== base && t.mes === base.mes && !esPolBase(t) &&
-    coincideTexto(t.destino, row[COL.PORT]) && coincideNaviera(t.carrier, row[COL.SHIPPING]))
+    coincideTexto(t.destino, row[COL.PORT]) && navieraSirve(t, row))
     .map(t => ({ tarifa: t, pol: t.pol, ref: refTarifa(t) }))
     .filter(a => !isNaN(a.ref) && a.ref);
 }
@@ -4567,11 +4578,11 @@ function compararFlete(row){
     // Se distingue el caso para que el mensaje sirva: no es lo mismo "nunca
     // cargamos ese destino" que "falta el tarifario de este mes".
     const meses = mesesDeCarga(row);
-    const hayDestino = tarifas.some(t => coincideTexto(t.destino, row[COL.PORT]) && coincideNaviera(t.carrier, row[COL.SHIPPING]));
+    const hayDestino = tarifas.some(t => coincideTexto(t.destino, row[COL.PORT]) && navieraSirve(t, row));
     // Con POL cargado: hay tarifa de ese destino y mes, pero no saliendo por ese puerto
     const pol = polDeCarga(row);
     const hayMesOtroPol = !!pol && meses.length > 0 && tarifas.some(t => coincideTexto(t.destino, row[COL.PORT]) &&
-      coincideNaviera(t.carrier, row[COL.SHIPPING]) && meses.indexOf(t.mes) >= 0);
+      navieraSirve(t, row) && meses.indexOf(t.mes) >= 0);
     return { estado:'sin_tarifa', importe: importe,
              faltaPol: hayMesOtroPol ? pol : null,
              faltaMes: hayDestino && meses.length && !hayMesOtroPol ? meses[0] : null };
@@ -4659,8 +4670,8 @@ function fleteEsperadoTabla(row, modo){
   const col = porTotal ? COL.TOTAL_PAGO : COL.MONTO_FLETE;
   if(col === undefined || col < 0) return null;
   const destino = (row[COL.PORT] || '').toString().trim(), naviera = (row[COL.SHIPPING] || '').toString().trim();
-  if(!destino || !naviera) return null;
-  const hayDestino = tarifas.some(t => coincideTexto(t.destino, destino) && coincideNaviera(t.carrier, naviera));
+  if(!destino) return null;
+  const hayDestino = tarifas.some(t => coincideTexto(t.destino, destino) && navieraSirve(t, row));   // sin naviera solo sirven las de su forwarder
   if(!hayDestino) return null;
   // Carga partida en dos filas por negocio (mismo lote, ej. 16 y 6 tn): el contenedor es uno solo, asi que el flete va UNA vez.
   // Lo lleva la fila que ya tiene el importe; si ninguna lo tiene, la primera. En la otra se aclara y no se sugiere nada.
@@ -4823,7 +4834,7 @@ function abrirFacturaForwarder(idxs){
         <div style="font-size:12px;">BL <span class="mono">${(f.row[COL.BL]||'—')}</span> · BKG <span class="mono">${(f.row[COL.BOOKING]||'—')}</span></div>
         <div style="font-size:12px;color:var(--text2);">${f.row[COL.VESSEL]||'—'} → ${f.row[COL.PORT]||'—'} · <b>${fmtCntN(f.cnt)} cnt</b>${f.cnt % 1 ? ' <span title="Carga partida: esta fila lleva su parte del contenedor, por toneladas">(su parte)</span>' : ''}</div>
         <div style="font-size:12px;color:var(--text2);">ETD <b>${fmtDate(f.row[COL.ETD])||'—'}</b> · ETA <b>${fmtDate(f.row[COL.ETA])||'—'}</b></div></td>
-      <td style="font-size:12px;">${f.tarifa ? (f.tarifa.carrier||'') + ' · ' + (f.tarifa.forwarder||'') + ' · ' + mesLegible(f.tarifa.mes) + '<br>USD ' + fmtUsd2(f.ref) + ' x cnt' + (f.tarifa.pol ? ' <span style="color:var(--text3);">(' + f.tarifa.pol + ')</span>' : '') + f.alts.map(a => '<br><span style="color:var(--text3);">por ' + a.pol + ': USD ' + fmtUsd2(a.ref) + ' x cnt</span>').join('') : '<span style="color:var(--warn);">sin tarifa</span>'}</td>
+      <td style="font-size:12px;">${f.tarifa ? (f.tarifa.carrier||'cualquier naviera') + ' · ' + (f.tarifa.forwarder||'') + ' · ' + mesLegible(f.tarifa.mes) + '<br>USD ' + fmtUsd2(f.ref) + ' x cnt' + (f.tarifa.pol ? ' <span style="color:var(--text3);">(' + f.tarifa.pol + ')</span>' : '') + f.alts.map(a => '<br><span style="color:var(--text3);">por ' + a.pol + ': USD ' + fmtUsd2(a.ref) + ' x cnt</span>').join('') : '<span style="color:var(--warn);">sin tarifa</span>'}</td>
       <td class="mono" style="text-align:right;">${f.tarifa ? 'USD ' + fmtUsd2(f.esperado) : '—'}</td>
       <td class="mono" style="text-align:right;" id="fwd-fac-${f.idx}">—</td>
     </tr>`).join('');
@@ -9066,7 +9077,7 @@ function actualizarComparadorFlete(prefix){
   const punto = cmp.estado === 'ok' ? '●' : cmp.estado === 'warn' ? '▲' : cmp.estado === 'bad' ? '■' : '○';
   let extra = '';
   if(cmp.tarifa){
-    extra = ' <span style="color:var(--text3);">· ' + cmp.tarifa.destino + ' / ' + cmp.tarifa.carrier +
+    extra = ' <span style="color:var(--text3);">· ' + cmp.tarifa.destino + ' / ' + (cmp.tarifa.carrier || 'cualquier naviera') +
             (cmp.tarifa.forwarder ? ' / ' + cmp.tarifa.forwarder : '') + '</span>';
   }
   caja.innerHTML = '<span style="color:' + color + ';font-weight:600;">' + punto + ' ' + textoComparacionFlete(cmp) + '</span>' + extra;
@@ -11062,8 +11073,8 @@ async function guardarTarifa(){
   const g = k => (document.getElementById('tf-' + k)||{}).value || '';
   const datos = {}; CAMPOS_TARIFA.forEach(c => { datos[c.k] = g(c.k).trim(); });
   datos.destino = normalizarPuerto(datos.destino); datos.pol = normalizarPol(datos.pol); datos.cnt = normalizarCnt(datos.cnt); datos.carrier = normalizarNaviera(datos.carrier);
-  if(!datos.destino || !datos.carrier){
-    alert('Destino y Carrier son obligatorios: sin esos dos, la tarifa no se puede cruzar con ninguna carga.');
+  if(!datos.destino || (!datos.carrier && !datos.forwarder)){
+    alert('Destino y naviera (o forwarder) son obligatorios: una tarifa sin naviera se usa para las cargas de su forwarder, pero sin ninguno de los dos no se puede cruzar con ninguna carga.');
     return;
   }
   if(datos.fechaTxt && mesTarifa(datos.fechaTxt) === null){
@@ -16625,7 +16636,7 @@ async function mcMigrarRegistro(){
   const yo = (getMiEmail() || '').toLowerCase();
   if(!yo) return;
   _mc.migrado = true;
-  const esNuevo = k => /^(hilo\|)?mid:/.test(k);
+  const esNuevo = k => /^(hilo\|)?mid:/.test(k) || k.indexOf('calidad|') === 0;   // las de Calidad no son de un mail
   const propias = [];
   _mc.registro.forEach((v, k) => { if(!esNuevo(k) && k.indexOf('|') > 0 && String(v.usuario || '').toLowerCase() === yo) propias.push([k, v]); });
   if(!propias.length) return;
@@ -17069,7 +17080,7 @@ function mcCodigosLotes(lotes){
 function mcNumeroKg(x){ const t = String(x || ''); return /^\d{1,3}([.,]\d{3})+$/.test(t) ? Number(t.replace(/[.,]/g, '')) : Number(t.replace(',', '.')); }
 function mcLeerLotesCalidad(texto){
   const t = String(texto || '');
-  const re = /(?<![A-Z0-9])(?:(NU\d+-\d+)\s*)?((?=[A-Z0-9]*[A-Z])[A-Z0-9]{2,6}-\d{3,5})\s+(\d{2}[-\/]\d{2}[-\/]\d{4})\s+(\d{2}[-\/]\d{2}[-\/]\d{4})/gi;
+  const re = /(?<![A-Z0-9])(?:(NU\d+-\d+)\s*)?((?=[A-Z0-9]*[A-Z])[A-Z0-9]{2,6}-\d{3,5})\s+(\d{2}[-\/]\d{2}[-\/]\d{4})(?:\s*[-–—]\s*|\s+)(\d{2}[-\/]\d{2}[-\/]\d{4})/gi;
   const hallados = []; let m;
   while((m = re.exec(t))) hallados.push({ m, ini: m.index, fin: m.index + m[0].length });
   const out = [];
@@ -17403,24 +17414,31 @@ function mcBadge(){
 // ── Lotes que manda Calidad para cargas ya cargadas ──
 // Dos cosas: completar los que dicen "A DEFINIR" y VERIFICAR las que ya tienen lotes y peso contra lo que Calidad paso despues
 // (lotes y neto), para corroborar que lo que se cargo al principio es lo mismo.
-function mcCompararConCalidad(row, lotes){
-  const fila = String(row[COL.LOTS] || '').split(/[,;\s\/]+/).map(x => x.trim().toUpperCase()).filter(Boolean);
+function mcCompararConCalidad(row, lotes, rows){
+  rows = rows && rows.length ? rows : [row];
+  const fila = [...new Set(rows.flatMap(r => String(r[COL.LOTS] || '').split(/[,;\s\/]+/).map(x => x.trim().toUpperCase()).filter(Boolean)))];
   const cal = lotes.map(l => String(l.lote).toUpperCase());
   const faltan = cal.filter(l => fila.indexOf(l) < 0), sobran = fila.filter(l => cal.indexOf(l) < 0);
   const conPeso = lotes.filter(l => !isNaN(l.netoKg));
   const pesosCompletos = lotes.length > 0 && conPeso.length === lotes.length;
-  const suma = conPeso.reduce((s, l) => s + l.netoKg, 0) / 1000, tp = numeroCelda(row[COL.TNS]);
+  const tnsF = rows.map(r => numeroCelda(r[COL.TNS])), tp = tnsF.some(isNaN) ? NaN : tnsF.reduce((s, x) => s + x, 0);
+  const suma = conPeso.reduce((s, l) => s + l.netoKg, 0) / 1000;
   const f = x => String(Math.round(x * 100) / 100).replace('.', ',');
   const difs = []; let difLots = false, difTns = false;
   if(faltan.length || sobran.length){ difLots = true; difs.push('Lots: la planilla tiene ' + (fila.join(', ') || '—') + ' y Calidad pasó ' + cal.join(', ') + '.'); }
-  if(pesosCompletos && !isNaN(tp) && Math.abs(suma - tp) > Math.max(0.05, tp * 0.01)){ difTns = true; difs.push('Tns: la planilla dice ' + (row[COL.TNS] || '—') + ' y los netos de Calidad suman ' + f(suma) + ' tn.'); }
-  return { estado: difs.length ? 'difiere' : (pesosCompletos ? 'coincide' : 'sinpesos'), difs, difLots, difTns, suma, tnsCal: f(suma), pesosCompletos, lotesCal: lotes };
+  if(pesosCompletos && !isNaN(tp) && Math.abs(suma - tp) > Math.max(0.05, tp * 0.01)){ difTns = true; difs.push('Tns: la planilla dice ' + (rows.length > 1 ? rows.map(r => r[COL.TNS] || '—').join(' + ') + ' = ' + f(tp) : (row[COL.TNS] || '—')) + ' y los netos de Calidad suman ' + f(suma) + ' tn.'); }
+  return { rows, estado: difs.length ? 'difiere' : (pesosCompletos ? 'coincide' : 'sinpesos'), difs, difLots, difTns, suma, tnsCal: f(suma), pesosCompletos, lotesCal: lotes };
 }
 async function mcBuscarLotesPendientes(){
   _mc.lotes = []; _mc.verif = []; _mc.lotesListos = false;
   const conBk = allRows.filter(r => String(r[COL.BOOKING] || '').trim());
   const aDefinir = conBk.filter(r => /a definir/i.test(String(r[COL.LOTS] || ''))).slice(-12);
-  const aVerificar = conBk.filter(r => !/a definir/i.test(String(r[COL.LOTS] || '')) && String(r[COL.LOTS] || '').trim()).slice(-6);
+  // A verificar: una entrada por booking (una carga partida por negocio son varias filas con el mismo booking y se mira junta).
+  const bkDe = r => String(r[COL.BOOKING] || '').trim().toUpperCase();
+  const conLotes = conBk.filter(r => !/a definir/i.test(String(r[COL.LOTS] || '')) && String(r[COL.LOTS] || '').trim());
+  const grupos = new Map();
+  conLotes.forEach(r => { const k = bkDe(r); grupos.delete(k); grupos.set(k, conLotes.filter(x => bkDe(x) === k)); });   // orden: la ultima fila de cada booking
+  const aVerificar = [...grupos.values()].slice(-6).map(g => g[0]), grupoDe = new Map([...grupos.values()].map(g => [g[0], g]));
   _mc.verifRevisadas = aDefinir.length + aVerificar.length;
   for(const r of aDefinir.concat(aVerificar)){
     const bk = String(r[COL.BOOKING]).trim(), definir = aDefinir.indexOf(r) >= 0;
@@ -17434,7 +17452,12 @@ async function mcBuscarLotesPendientes(){
       }
       if(!acum.length) continue;
       if(definir) _mc.lotes.push({ row: r, booking: bk, lotes: acum });
-      else _mc.verif.push(Object.assign({ row: r, booking: bk }, mcCompararConCalidad(r, acum)));
+      else {
+        const x = Object.assign({ row: r, booking: bk }, mcCompararConCalidad(r, acum, grupoDe.get(r)));
+        x.firma = mcFirmaCalidad(x);
+        if(x.estado === 'difiere' && _mc.registro && _mc.registro.get(x.firma)) x.estado = 'dejada';   // ya la revisaron y la dejaron asi (con estos mismos datos)
+        _mc.verif.push(x);
+      }
     }catch(e){ console.warn('Lotes de', bk, e); }
   }
   _mc.lotesListos = true;
@@ -17469,7 +17492,24 @@ async function mcCorregirConCalidad(k){
   showToast('✓ Fila ' + x.row._sheetRow + ' corregida con lo de Calidad', 'ok');
   renderBandeja();
 }
-function mcDejarAsi(k){ if(_mc.verif && _mc.verif[k]){ _mc.verif.splice(k, 1); renderBandeja(); } }
+// La firma junta todo lo comparado: si cambia la planilla o lo que paso Calidad, es otra firma y el aviso vuelve.
+function mcFirmaCalidad(x){
+  const rows = x.rows || [x.row];
+  const ord = a => [...a].sort().join(',');
+  const lotesF = ord([...new Set(rows.flatMap(r => String(r[COL.LOTS] || '').split(/[,;\s\/]+/).map(t => t.trim().toUpperCase()).filter(Boolean)))]);
+  return 'calidad|' + negocioActivo + '|' + String(x.booking).toUpperCase() + '|' + ord(rows.map(r => String(r._sheetRow))) + '|' + lotesF + '|'
+    + rows.map(r => String(r[COL.TNS] || '').trim()).join('+') + '|' + ord((x.lotesCal || []).map(l => String(l.lote).toUpperCase())) + '|' + x.tnsCal;
+}
+async function mcDejarAsi(k){
+  const x = _mc.verif && _mc.verif[k];
+  if(!x) return;
+  const filas = (x.rows || [x.row]).map(r => r._sheetRow).join(' + ');
+  let ok = true;
+  try{ ok = await mcRegistrar(x.firma || mcFirmaCalidad(x), 'dejar_asi', negocioActivo, filas, 'Verificación con Calidad · booking ' + x.booking, x.difs.join(' ')); }catch(e){ ok = false; }
+  x.estado = 'dejada';
+  renderBandeja();
+  showToast(ok ? '✓ Fila ' + filas + ': queda así. No vuelve a avisar salvo que cambien los datos.' : 'No pude anotarlo en la planilla del hub: por ahora se oculta, pero puede volver a aparecer.', ok ? 'ok' : 'warn');
+}
 async function mcCompletarLotes(idx){
   const x = _mc.lotes[idx];
   if(!x || !accessToken) return;
@@ -17706,12 +17746,17 @@ function mcBloquesCalidadHtml(){
     }).join('') + '</div>';
   }
   if(_mc.verif && _mc.verif.length){
-    const dif = _mc.verif.map((x, k) => [x, k]).filter(([x]) => x.estado === 'difiere'), bien = _mc.verif.filter(x => x.estado === 'coincide'), sin = _mc.verif.filter(x => x.estado === 'sinpesos');
+    const dif = _mc.verif.map((x, k) => [x, k]).filter(([x]) => x.estado === 'difiere'), bien = _mc.verif.filter(x => x.estado === 'coincide'), sin = _mc.verif.filter(x => x.estado === 'sinpesos'), dej = _mc.verif.filter(x => x.estado === 'dejada');
+    const filasDe = (x, may) => { const rs = x.rows || [x.row]; return (rs.length > 1 ? (may ? 'Filas ' : 'filas ') : (may ? 'Fila ' : 'fila ')) + rs.map(r => r._sheetRow).join(' + '); };
+    const clientesDe = x => [...new Set((x.rows || [x.row]).map(r => (r[COL.CUSTOMER] || '').trim()).filter(Boolean))].join(' / ');
     h += '<div class="mc-bloque"><b>Verificación con Calidad</b> (cargas ya cargadas, contra los lotes y pesos netos que pasó Calidad)'
-      + dif.map(([x, k]) => '<div class="mc-linea">⚠ Fila ' + x.row._sheetRow + ' · ' + escH((x.row[COL.CUSTOMER] || '').trim()) + ' · booking ' + escH(x.booking) + ': ' + x.difs.map(escH).join(' ')
-        + ' <button class="btn primary" onclick="mcCorregirConCalidad(' + k + ')">Poner lo de Calidad</button> <button class="btn" onclick="mcDejarAsi(' + k + ')">Dejar así</button></div>').join('')
-      + (bien.length ? '<div class="mc-linea" style="color:var(--ok);">✓ Coinciden con Calidad (lotes y peso neto): ' + bien.map(x => 'fila ' + x.row._sheetRow + ' (' + nu(x.suma) + ' tn)').join(' · ') + '</div>' : '')
-      + (sin.length ? '<div class="mc-linea" style="color:var(--text3);">Calidad todavía no mandó los pesos de: ' + sin.map(x => 'fila ' + x.row._sheetRow).join(' · ') + '</div>' : '') + '</div>';
+      + dif.map(([x, k]) => { const varias = (x.rows || []).length > 1;
+        return '<div class="mc-linea">⚠ ' + filasDe(x, true) + ' · ' + escH(clientesDe(x)) + ' · booking ' + escH(x.booking) + (varias ? ' (misma carga partida en ' + x.rows.length + ' filas: se suman)' : '') + ': ' + x.difs.map(escH).join(' ')
+        + (varias ? ' <span style="color:var(--text3);">Si hay que corregir, hacelo a mano en cada fila.</span>' : ' <button class="btn primary" onclick="mcCorregirConCalidad(' + k + ')">Poner lo de Calidad</button>')
+        + ' <button class="btn" onclick="mcDejarAsi(' + k + ')">Dejar así</button></div>'; }).join('')
+      + (bien.length ? '<div class="mc-linea" style="color:var(--ok);">✓ Coinciden con Calidad (lotes y peso neto): ' + bien.map(x => filasDe(x) + ' (' + nu(x.suma) + ' tn)').join(' · ') + '</div>' : '')
+      + (sin.length ? '<div class="mc-linea" style="color:var(--text3);">Calidad todavía no mandó los pesos de: ' + sin.map(x => filasDe(x)).join(' · ') + '</div>' : '')
+      + (dej.length ? '<div class="mc-linea" style="color:var(--text3);">Revisadas y dejadas así: ' + dej.map(x => filasDe(x)).join(' · ') + ' (vuelven a avisar solo si cambian los datos)</div>' : '') + '</div>';
   }
   if(!h && _mc.lotesListos) h = '<div class="mc-listo" style="color:var(--text3);">Verificación con Calidad: ' + (_mc.verifRevisadas ? 'revisé las últimas ' + _mc.verifRevisadas + ' carga' + (_mc.verifRevisadas === 1 ? '' : 's') + ' y no encontré mails de Calidad con lotes para ninguna (todavía).' : 'no hay cargas con booking para verificar.') + '</div>';
   return h;
