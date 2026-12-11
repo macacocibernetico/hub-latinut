@@ -1627,6 +1627,18 @@ body{background:radial-gradient(760px 420px at 86% -12%,rgba(var(--lg-a-rgb),.05
 .nav-item.active:hover{background:linear-gradient(180deg,#26324f,#161f33);}
 .nav-item.active .icon,.nav-item.active:hover .icon{color:#fff;}
 .nav-item.active .nav-badge,.nav-item.active:hover .nav-badge{box-shadow:0 0 0 2px rgba(255,255,255,.18);}
+/* Mails de carga con cargas detectadas: el boton entero brilla (fondo ambar, halo que late y un reflejo que lo cruza) para que no pase de largo */
+.nav-item.mc-hay,.nav-item.mc-hay:hover{background:linear-gradient(135deg,#FFF3D6,#FFDCA3);color:#6B3500;font-weight:700;overflow:hidden;animation:mcBrilla 1.8s ease-in-out infinite;}
+.nav-item.mc-hay .icon,.nav-item.mc-hay:hover .icon{color:#B45309;animation:mcSobre 3.2s ease-in-out infinite;}
+.nav-item.mc-hay::after{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(105deg,transparent 30%,rgba(255,255,255,.8) 50%,transparent 70%);transform:translateX(-130%);animation:mcBarrido 2.8s ease-in-out infinite;}
+.nav-item.mc-hay .nav-badge{background:#D97706;color:#fff;box-shadow:0 0 0 2px #fff;}
+.nav-item.mc-hay.active,.nav-item.mc-hay.active:hover{background:linear-gradient(180deg,var(--lg-dark2),var(--lg-dark));color:#fff;}
+.nav-item.mc-hay.active .icon{color:#FCD34D;}
+@keyframes mcBrilla{0%,100%{box-shadow:0 0 0 1px rgba(217,119,6,.45),0 0 8px 1px rgba(245,158,11,.30);}50%{box-shadow:0 0 0 2px rgba(217,119,6,.9),0 0 22px 6px rgba(245,158,11,.55);}}
+@keyframes mcBarrido{0%,55%{transform:translateX(-130%);}100%{transform:translateX(130%);}}
+@keyframes mcSobre{0%,78%,100%{transform:none;}84%{transform:rotate(-12deg) scale(1.1);}90%{transform:rotate(10deg) scale(1.1);}96%{transform:rotate(-5deg);}}
+body.mc-hay:not(.sin-google) .mobile-toggle::after{content:'';position:absolute;top:-3px;right:-5px;width:10px;height:10px;border-radius:50%;background:#D97706;animation:authPunto 1.6s ease-in-out infinite;}
+@media (prefers-reduced-motion:reduce){.nav-item.mc-hay,.nav-item.mc-hay .icon,.nav-item.mc-hay::after,body.mc-hay .mobile-toggle::after{animation:none;}.nav-item.mc-hay::after{display:none;}.nav-item.mc-hay{box-shadow:0 0 0 2px rgba(217,119,6,.8),0 0 14px 3px rgba(245,158,11,.45);}}
 .bottom-nav-item.active,.bottom-nav-item.active:hover{background:var(--accent-light);}
 .bottom-nav-item.active .bnav-label,.bottom-nav-item.active:hover .bnav-label{color:var(--accent);}
 
@@ -17563,6 +17575,10 @@ function mcBadge(){
   if(!b) return;
   const n = _mc.pendientes || 0;
   b.textContent = n || ''; b.style.display = n ? '' : 'none';
+  // Con cargas detectadas el boton entero brilla (y en el celular, un punto en el menu)
+  const nav = document.getElementById('nav-mails');
+  if(nav && nav.classList){ nav.classList.toggle('mc-hay', n > 0); nav.title = n ? n + ' carga' + (n === 1 ? '' : 's') + ' detectada' + (n === 1 ? '' : 's') + ' en los mails, para revisar' : ''; }
+  if(document.body && document.body.classList) document.body.classList.toggle('mc-hay', n > 0);
 }
 
 // ── Lotes que manda Calidad para cargas ya cargadas ──
