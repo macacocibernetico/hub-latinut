@@ -6773,6 +6773,7 @@ let _tablaRows = [];           // filas visibles, en orden
 let _tablaCols = [];           // indices de columna visibles, en orden
 let _formulaCols = null;       // Set de columnas con formula (de la ultima fila)
 let _formulaColsClave = '';
+let _arrayCols = null;          // columnas que salen de una ARRAYFORMULA (no se escribe nunca en ellas)
 let _filtroAbierto = false;    // el menu de filtro de una columna esta abierto
 // Columnas de la hoja que quedan quietas a la izquierda al desplazarse. Por defecto ninguna:
 // se elige arriba de la tabla y el navegador se acuerda. (# y el tilde siempre quedan fijos.)
@@ -6859,6 +6860,15 @@ async function detectarFormulasCargas(){
     const f = await releerFilasCarga([ult]);
     _formulaCols = new Set();
     (f[ult].formulas || []).forEach((v, i) => { if(esFormulaCelda(v)) _formulaCols.add(i); });
+    // Una ARRAYFORMULA vive en UNA celda y "derrama" su resultado hacia abajo: esas celdas parecen vacías, pero escribir en una rompe
+    // la columna entera (pasó con Invoice Proveedor y Containers, 11/12/2026). Se busca en toda la columna, no solo en la última fila.
+    _arrayCols = new Set();
+    try{
+      const ultCol = colIndexToLetter(Math.max(0, (encabezadosCargas() || []).length - 1) || 71);
+      const ra = await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + (nc.sheetId || cfg.sheetId) + '/values/' + encodeURIComponent((nc.sheetName || cfg.sheetName) + '!A4:' + ultCol + ult) + '?valueRenderOption=FORMULA&majorDimension=COLUMNS', { headers: { Authorization: 'Bearer ' + accessToken } });
+      const ja = ra && ra.ok ? await ra.json() : {};
+      ((ja && ja.values) || []).forEach((col, i) => { if((col || []).some(v => /^=.*ARRAYFORMULA\s*\(/i.test(String(v == null ? '' : v)))){ _arrayCols.add(i); _formulaCols.add(i); } });
+    }catch(e){ console.warn('arrayformula cargas:', e); }
     _formulaColsClave = clave;
     if(currentView === 'cargas' && cargasVista === 'tabla') renderCargas();
   }catch(e){ console.warn('formulas cargas:', e); }
@@ -8841,7 +8851,12 @@ function getFormValues(prefix){
 
 function formToRowData(d){
   const data = {};
-  const set = (col, val) => { if(val !== undefined && val !== '' && col >= 0) data[col] = val; };
+  const set = (col, val) => {
+    if(val === undefined || val === '' || !(col >= 0)) return;
+    // Columna que sale de una ARRAYFORMULA: escribir ahí rompe la columna entera. No se escribe y se avisa.
+    if(_arrayCols && _arrayCols.has(col)){ showToast('No escribí «' + ((encabezadosCargas() || [])[col] || 'columna') + '»: en la planilla sale de una fórmula (ARRAYFORMULA) y se rompería', 'warn'); return; }
+    data[col] = val;
+  };
   // Usa COL.XXX (mapeo por nombre) para que siempre escriba en la columna correcta
   set(COL.NEGOCIO, d.negocio);
   set(COL.TNS, d.tns);
@@ -18286,6 +18301,7 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
+  { fecha: '11/12/2026', versiones: ['docs-2026-12-11'], cambio: 'Documentos: las facturas del proveedor de AXT (Argen y Nutrin) se anotan solas en Cargas: Invoice Proveedor (últimos 4 dígitos) y Containers, buscando la fila por el lote y SOLO en celdas vacías (lo cargado a mano nunca se pisa; si hay otro dato, avisa). Reemplaza las fórmulas que traían los datos del TEST API (se rompían al cargar a mano). Controles: la factura dice AXT Solutions o Lombard, el número y los lotes coinciden con el nombre del archivo. Las de los últimos 7 días se vuelven a pasar una vez para ponerse al día. Incluye el draft o final del 09/12. Buzaram, después', control: 'Documentos: una factura de Argen o Nutrin nueva aparece "anotado" con su fila y en Cargas se ve el número y el contenedor; FC_PARALELO sigue comparando contra el script; tarjeta Documentos: versión docs-2026-12-11' },
   { fecha: '11/12/2026', versiones: ['etapa1-2026-12-11'], cambio: 'Etapa 1: también toma la SOLICITUD DE EXPORTACION de Argen que manda Josefina (o cualquiera) desde Nutrin: va a AXT, salvo que sea harina o aceite (ahí se elige el negocio a mano). La del CTTO 26084 Norfolk (carga 11/12) no la tomaba ni n8n ni el hub', control: 'Pendientes: aparece la carga del CTTO 26084 Norfolk (4x40 HC, carga 11/12/2026); tarjeta Etapa 1: versión etapa1-2026-12-11' },
   { fecha: '09/12/2026', versiones: ['docs-2026-12-09'], cambio: 'Documentos: cada documento dice si es draft o final (por el texto del PDF y el nombre: BL de Maersk "VERIFY COPY" = draft y "CERTIFIED TRUE COPY" = final; fito "SOLICITUD" = draft y "COPIA" = final; "DRAFT", "BORRADOR"... = draft). Va en la columna Q de DOCUMENTOS. También reconoce el BL de Maersk aunque el lector parta las palabras ("B ill of Lading") y lee el número de "B/L: 279519034"', control: 'Documentos: un BL draft de Maersk aparece en naranja con la marca DRAFT y no cuenta en el x/y; cuando llega el final queda en verde con FINAL; tarjeta Documentos: versión docs-2026-12-09' },
   { fecha: '09/12/2026', versiones: ['carpetas-2026-12-09'], cambio: 'Carpetas: draft o final por el nombre del archivo; los BL, fitos y orígenes que no lo dicen en el nombre se leen por dentro con IA (Haiku, centavos, dentro del tope de US$ 2) solo para saberlo. Si no hay cupo, se anotan igual sin decir', control: 'Documentos: un fito subido a mano a la carpeta que dice SOLICITUD aparece como DRAFT; tarjeta Carpetas: versión carpetas-2026-12-09' },
