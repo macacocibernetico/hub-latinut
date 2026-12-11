@@ -2931,6 +2931,59 @@ async function avisoClienteBulk(rowIndices){
   await loadData();
 }
 
+// ── Adjuntos de la Solicitud FC (pedido del usuario, 11/12/2026) ──
+// AXT: la factura del proveedor (Argen) y el BL de cada carga. Buzaram: solo la factura del proveedor (Nutrin).
+// Salen de la pestaña DOCUMENTOS del hub (lo que leyo n8n o se anoto desde la carpeta), SOLO del negocio abierto
+// (docsDeCarga filtra por negocio), y se bajan de Drive con el token de quien aprieta. Si varias cargas comparten el
+// mismo archivo (un BL para dos lotes) va una sola vez. Lo que no esta se avisa en la confirmacion y se suma a mano.
+const FC_ADJ_TIPOS = { axt: ['fc_proveedor', 'bl'], buzaram: ['fc_proveedor'] };
+const FC_ADJ_MAX_MB = 20;
+function driveIdDeLink(u){
+  const s = String(u || ''), m = s.match(/\/d\/([A-Za-z0-9_-]{10,})/) || s.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
+  return m ? m[1] : '';
+}
+function fcAdjNombreTipo(k){ return k === 'fc_proveedor' ? 'FC del proveedor' : (DOC_TIPOS[k] || k); }
+async function adjuntosSolicitudFC(filas){
+  if(!_docsListo){ try{ await cargarDocumentos(); }catch(e){ console.warn('Adjuntos FC:', e); } }
+  const tipos = FC_ADJ_TIPOS[negocioActivo === 'buzaram' ? 'buzaram' : 'axt'];
+  const lista = [], faltan = [], vistos = new Set();
+  filas.forEach(row => {
+    const docs = docsDeCarga(row).filter(d => d.negocio === negocioActivo);
+    const lote = String(row[COL.LOTS] || '').trim() || ('fila ' + row._sheetRow);
+    tipos.forEach(k => {
+      const ds = docs.filter(d => d.tipo === k && driveIdDeLink(d.drive));
+      if(!ds.length){ faltan.push({ lote, tipo: k }); return; }
+      ds.forEach(d => {
+        const id = driveIdDeLink(d.drive);
+        if(vistos.has(id)) return;
+        vistos.add(id);
+        lista.push({ id, nombre: d.nombre || (fcAdjNombreTipo(k) + ' ' + lote + '.pdf'), tipo: k, lote });
+      });
+    });
+  });
+  return { lista, faltan, tipos, listo: _docsListo };
+}
+function bufABase64(buf){
+  const b = new Uint8Array(buf); let s = '';
+  for(let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+async function bajarAdjuntosFC(lista){
+  const ok = [], fallan = []; let total = 0;
+  for(const a of lista){
+    try{
+      const r = await fetch('https://www.googleapis.com/drive/v3/files/' + a.id + '?alt=media&supportsAllDrives=true', { headers: { Authorization: 'Bearer ' + accessToken } });
+      if(!r.ok){ fallan.push(a.nombre + ' (Drive respondio ' + r.status + ')'); continue; }
+      const buf = await r.arrayBuffer();
+      if(total + buf.byteLength > FC_ADJ_MAX_MB * 1048576){ fallan.push(a.nombre + ' (pasa el tope de ' + FC_ADJ_MAX_MB + ' MB del mail)'); continue; }
+      total += buf.byteLength;
+      const ct = r.headers && r.headers.get ? (r.headers.get('Content-Type') || '') : '';
+      ok.push({ nombre: a.nombre, mime: ct.split(';')[0].trim() || (/\.pdf$/i.test(a.nombre) ? 'application/pdf' : 'application/octet-stream'), b64: bufABase64(buf) });
+    }catch(e){ fallan.push(a.nombre + ' (' + (e.message || e) + ')'); }
+  }
+  return { ok, fallan };
+}
+
 async function solicitarFCBulk(rowIndices){
   if(!rowIndices.length) return;
   const rows = rowIndices.map(i => filaPorIdx(i));
@@ -2949,10 +3002,18 @@ async function solicitarFCBulk(rowIndices){
               + linea('Filas',    r.sheetRows.join(', '));
   r.avisos.forEach(a => { detalle += '<div style="color:var(--warn);margin-top:6px;">⚠ ' + a + '</div>'; });
 
-  // El borrador lo arma el hub, no el AppScript, para que caiga en la casilla de
-  // quien aprieta el boton. El costo es que va sin adjuntos: la factura y el BL
-  // los buscaba el AppScript en Drive y el hub no tiene como hacerlo.
-  detalle += '<div style="color:var(--warn);margin-top:6px;">\u26a0 El borrador sale sin adjuntos: acordate de sumar la factura y el BL antes de enviarlo.</div>';
+  // El borrador lo arma el hub (cae en la casilla de quien aprieta) y adjunta solo lo que esta en DOCUMENTOS:
+  // AXT la FC del proveedor y el BL, Buzaram solo la FC del proveedor. Lo que falta se avisa aca.
+  const adj = await adjuntosSolicitudFC(r.filas);
+  const qTipos = adj.tipos.map(fcAdjNombreTipo).join(' y ');
+  if(!adj.listo){
+    detalle += '<div style="color:var(--warn);margin-top:6px;">\u26a0 No pude leer la pestaña ' + HOJA_DOCUMENTOS + ': el borrador sale sin adjuntos. Sumá ' + qTipos + ' a mano.</div>';
+  } else {
+    detalle += '<div style="margin-top:6px;"><span style="color:var(--text3);">Adjuntos:</span> '
+      + (adj.lista.length ? adj.lista.map(a => '📎 ' + escaparHtml(a.nombre)).join('<br>') : 'ninguno') + '</div>';
+    if(adj.faltan.length) detalle += '<div style="color:var(--warn);margin-top:6px;">\u26a0 No encontré en Documentos: '
+      + adj.faltan.map(f => escaparHtml(fcAdjNombreTipo(f.tipo) + ' de ' + f.lote)).join(', ') + '. Sumalo a mano antes de enviarlo.</div>';
+  }
 
   const mail = armarSolicitudFC(r.filas);
   const ccFC = sanitizarCC(mail.cc);
@@ -2965,9 +3026,11 @@ async function solicitarFCBulk(rowIndices){
     { icono:'📄', okLabel:'Generar solicitud', detalle: detalle });
   if(!okFC) return;
 
-  showToast('Generando borrador...');
-  const hecho = await createGmailDraftHtml(mail.dest, ccFC, mail.asunto, mail.texto, mail.html);
+  showToast(adj.lista.length ? 'Bajando los adjuntos de Drive y generando el borrador...' : 'Generando borrador...');
+  const bajados = adj.lista.length ? await bajarAdjuntosFC(adj.lista) : { ok: [], fallan: [] };
+  const hecho = await createGmailDraftHtml(mail.dest, ccFC, mail.asunto, mail.texto, mail.html, bajados.ok);
   if(!hecho) return;
+  if(bajados.fallan.length) showToast('El borrador salió sin: ' + bajados.fallan.join(', ') + '. Sumalo a mano.', 'warn');
 
   // El conjunto que acabas de pedir queda como grupo: el pagare va a sugerir
   // estas mismas cargas, sin importar lo que digan buque y fecha.
@@ -2979,7 +3042,7 @@ async function solicitarFCBulk(rowIndices){
       fc:(row[COL.INVOICE_CLIENTE]||'').trim(), fcServ:'',
       bl:(row[COL.BL]||'').trim(), customer:r.customer,
       accion:'solicitud FC (bulk)',
-      detalle: r.n + ' carga' + (r.n>1?'s':'') + ' - filas ' + r.sheetRows.join(', ') + ' - lotes: ' + (r.lotes.join(', ')||'—')
+      detalle: r.n + ' carga' + (r.n>1?'s':'') + ' - filas ' + r.sheetRows.join(', ') + ' - lotes: ' + (r.lotes.join(', ')||'—') + ' - adjuntos: ' + (bajados.ok.map(a => a.nombre).join(', ') || 'ninguno')
     });
   }
   await pintarCeldas(sheetRowsDe(r.idx), COL.LOMBARD, COLOR_NARANJA);
@@ -5668,7 +5731,7 @@ function paraSinMail(to){
   showToast('No hay a quién mandarlo: ' + (quien ? '«' + quien + '»' : 'el destinatario') + ' no tiene mail en la hoja CONTACTOS. Agregalo ahí (Empresa con el mismo nombre que en la planilla) y volvé a intentar.', 'err');
   return true;
 }
-async function createGmailDraftHtml(to, cc, subject, texto, html){
+async function createGmailDraftHtml(to, cc, subject, texto, html, adjuntos){
   if(!accessToken){ alert('Conectate con Google primero para crear el borrador.'); return false; }
   if(paraSinMail(to)) return false;
   const firmaHtml = await getFirmaGmail();
@@ -5701,15 +5764,36 @@ async function createGmailDraftHtml(to, cc, subject, texto, html){
     ''
   ].join('\r\n');
 
-  const encoded = b64(email).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-  const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/drafts', {
-    method: 'POST',
-    headers: {'Authorization':'Bearer ' + accessToken, 'Content-Type':'application/json'},
-    body: JSON.stringify({ message:{ raw: encoded } })
-  });
+  let r;
+  const adj = (adjuntos || []).filter(a => a && a.b64);
+  if(adj.length){
+    // Con adjuntos: el mensaje va como multipart/mixed (el texto y el HTML adentro, despues los archivos) y se sube por el
+    // endpoint de carga de Gmail, que acepta mensajes de hasta 35 MB (el de JSON se queda corto con PDFs).
+    const mix = 'adjuntos_' + Date.now().toString(36);
+    const cab = email.split('\r\n--' + boundary)[0].split('\r\n'), iCT = cab.findIndex(l => /^Content-Type:/.test(l));
+    const cuerpo = email.slice(email.indexOf('--' + boundary));
+    const nombreSeguro = n => encodeHeader(String(n || 'adjunto.pdf').replace(/["\r\n]/g, ''));
+    const partes = adj.map(a => ['--' + mix,
+      'Content-Type: ' + (a.mime || 'application/octet-stream') + '; name="' + nombreSeguro(a.nombre) + '"',
+      'Content-Disposition: attachment; filename="' + nombreSeguro(a.nombre) + '"',
+      'Content-Transfer-Encoding: base64', '', a.b64.replace(/(.{76})/g, '$1\r\n'), ''].join('\r\n'));
+    const msg = cab.slice(0, iCT).join('\r\n') + '\r\nContent-Type: multipart/mixed; boundary="' + mix + '"\r\n\r\n'
+      + '--' + mix + '\r\nContent-Type: multipart/alternative; boundary="' + boundary + '"\r\n\r\n' + cuerpo + '\r\n'
+      + partes.join('') + '--' + mix + '--\r\n';
+    r = await fetch('https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts?uploadType=media', {
+      method: 'POST', headers: {'Authorization':'Bearer ' + accessToken, 'Content-Type':'message/rfc822'}, body: msg });
+  } else {
+    const encoded = b64(email).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+    r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/drafts', {
+      method: 'POST',
+      headers: {'Authorization':'Bearer ' + accessToken, 'Content-Type':'application/json'},
+      body: JSON.stringify({ message:{ raw: encoded } })
+    });
+  }
   if(r.ok){
-    if(!firmaHtml) showToast('Borrador creado, pero sin tu firma de Gmail (' + (_firmaError || 'no se pudo leer') + '). Agregala a mano antes de mandarlo.', 'warn');
-    else showToast('✓ Borrador creado en tu Gmail', 'ok');
+    const conAdj = adj.length ? ' con ' + adj.length + ' adjunto' + (adj.length > 1 ? 's' : '') : '';
+    if(!firmaHtml) showToast('Borrador creado' + conAdj + ', pero sin tu firma de Gmail (' + (_firmaError || 'no se pudo leer') + '). Agregala a mano antes de mandarlo.', 'warn');
+    else showToast('✓ Borrador creado en tu Gmail' + conAdj, 'ok');
     return true;
   }
   let detalle = '';
