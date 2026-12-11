@@ -545,6 +545,9 @@ body.t-redim{cursor:col-resize;user-select:none;}
 .docs-menu .dm-doc .i{width:12px;flex-shrink:0;font-weight:700;text-align:center;}
 .docs-menu .dm-doc.ok .i,.docs-menu .dm-doc.planilla .i{color:var(--ok);}
 .docs-menu .dm-doc.no{color:var(--text3);}
+.docs-menu .dm-doc.draft .i{color:var(--warn);}
+.docs-menu .dm-doc .dm-ver{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;color:var(--ok);}
+.docs-menu .dm-doc.draft .dm-ver{color:var(--warn);}
 .docs-menu .dm-doc.no .i,.docs-menu .dm-doc.mal .i{color:var(--danger);}
 .docs-menu .dm-mal{margin:0 12px 8px;padding:7px 10px;border:1px solid var(--danger);border-radius:8px;font-size:11.5px;color:var(--text2);line-height:1.45;}
 .docs-menu .dm-mal b{color:var(--danger);font-weight:700;}
@@ -714,6 +717,8 @@ a.dc:hover{text-decoration:underline;}
 .dc-na{color:var(--text3);border:1px dashed var(--border2);font-weight:400;}
 .dc-mal{background:var(--danger-light);color:var(--danger);}
 .dc-aviso{color:var(--warn);font-weight:700;}
+.dc-dr{background:var(--warn-light);color:var(--warn);border-color:#f1cfae;}
+.dc-tag{font-size:10px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;margin-left:5px;}
 .dc-otro{background:var(--bg2);color:var(--text2);border-color:var(--border);font-weight:400;}
 .doc-barra{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;}
 .doc-barra .chip-f{border:1px solid var(--border2);border-radius:99px;padding:4px 12px;background:var(--bg2);font:600 13px var(--font);color:var(--text2);cursor:pointer;}
@@ -5643,8 +5648,17 @@ function firmaHtmlAText(html){
 // de quien esta usando el hub, asi que aparece en SU casilla. El AppScript corre
 // siempre como el dueño de la implementacion, por eso los borradores que generaba
 // Clara terminaban en la cuenta de Agustin.
+// "Farm Trading <sin contacto>": el cliente no está en CONTACTOS y el Para no tiene ningún mail. Gmail lo rechaza con un
+// "Invalid To header" que no se entiende: se avisa antes, en castellano, y no se crea nada (ni se anota en el LOG).
+function paraSinMail(to){
+  if(/@[^\s@<>,;]+\.[^\s@<>,;]+/.test(String(to || ''))) return false;
+  const quien = String(to || '').replace(/<[^>]*>/g, '').trim();
+  showToast('No hay a quién mandarlo: ' + (quien ? '«' + quien + '»' : 'el destinatario') + ' no tiene mail en la hoja CONTACTOS. Agregalo ahí (Empresa con el mismo nombre que en la planilla) y volvé a intentar.', 'err');
+  return true;
+}
 async function createGmailDraftHtml(to, cc, subject, texto, html){
   if(!accessToken){ alert('Conectate con Google primero para crear el borrador.'); return false; }
+  if(paraSinMail(to)) return false;
   const firmaHtml = await getFirmaGmail();
   const firmaTxt  = firmaHtml ? firmaHtmlAText(firmaHtml) : '';
   const textFinal = firmaTxt ? texto + '\n\n' + firmaTxt : texto;
@@ -5699,6 +5713,7 @@ async function createGmailDraft(to, cc, subject, body){
     alert('✓ Contenido copiado al portapapeles.\n\nConectate con Google para crear drafts reales en Gmail.');
     return false;
   }
+  if(paraSinMail(to)) return false;
   // Firma real de Gmail. Se manda el mail como multipart/alternative con una parte
   // HTML, asi la firma conserva formato, links e imagenes. Antes iba solo text/plain
   // y una firma con imagenes o formato se perdia entera.
@@ -12744,8 +12759,9 @@ async function sendDraft(){
   );
   if(!okDraft) return;
 
-  // Crear draft en Gmail
-  await createGmailDraft(to, cc, subject, body);
+  // Crear draft en Gmail (si no se pudo, no se anota nada: sin Google se copia al portapapeles y se sigue como antes)
+  const hechoDraft = await createGmailDraft(to, cc, subject, body);
+  if(!hechoDraft && accessToken) return;
 
   if(isBulk && rowIndices && mailType==='reclamo_cobro'){
     // Reclamo de cobro masivo: no toca la planilla de cargas; deja una linea en el LOG por cada carga (con fecha y hora).
@@ -12937,6 +12953,7 @@ function docDeFila(f, rn){
     lotes: f[5] || '', tipo: f[6] || '', numero: f[7] || '', nombre: f[8] || '', remitente: f[9] || '', asunto: f[10] || '',
     estado: String(f[11] || '').trim().toLowerCase(), detalle: f[12] || '', via: f[13] || '', anotado: f[14] || '', drive: f[15] || '',
     servicios: !!extra.servicios, controles: Array.isArray(extra.controles) ? extra.controles : [],
+    version: extra.version === 'draft' || extra.version === 'final' ? extra.version : '', versionPor: String(extra.versionPor || ''),
     // Propuesta del revisor con IA para lo que quedó sin carga: { negocio, filas, confianza, razon } o { ninguna, razon }
     propuesta: extra.propuesta && typeof extra.propuesta === 'object' ? extra.propuesta : null, _rn: rn };
 }
@@ -13170,14 +13187,21 @@ function docsEstadoCarga(row){
     if(s.na) return { k: s.k, estado: 'na', nota: s.na };
     const ds = docs.filter(d => docTipoEfectivo(d, row) === s.k);
     ds.forEach(d => usados.add(d));
-    const bueno = ds.filter(d => d.estado !== 'no_coincide').sort((a, b) => (b.drive ? 1 : 0) - (a.drive ? 1 : 0))[0];
+    // De todo lo que hay de este documento (lo anotado en DOCUMENTOS, con el PDF en Drive primero, y lo de la última lectura de la carpeta)
+    // manda el FINAL; si no hay final, lo que no dice si es draft o final; el draft solo si es lo único, y NO cuenta como recibido.
+    const rango = v => v === 'final' ? 2 : v === 'draft' ? 0 : 1;
+    const cand = ds.filter(d => d.estado !== 'no_coincide').sort((a, b) => (b.drive ? 1 : 0) - (a.drive ? 1 : 0)).map(d => ({ d, v: d.version || '' }))
+      .concat(enCarpeta.filter(x => x.k === s.k).map(x => ({ c: x, v: x.v === 'draft' || x.v === 'final' ? x.v : '' })));
+    const mejor = cand.reduce((m, x) => (!m || rango(x.v) > rango(m.v)) ? x : m, null);
     // reconocido por dentro (el nombre no decía qué era, ej. "483843.pdf"): se muestra el nombre del archivo entre paréntesis
-    if(bueno) return { k: s.k, estado: 'ok', link: docLinkSeguro(bueno.drive), num: bueno.numero, arch: /contenido/.test(bueno.via || '') ? bueno.nombre : '',
-      aviso: (bueno.controles || []).filter(c => c && c.aviso).map(c => String(c.aviso)).join(' · ') };
+    const chipDe = (x, estado) => x.d
+      ? { k: s.k, estado, link: docLinkSeguro(x.d.drive), num: x.d.numero, arch: /contenido/.test(x.d.via || '') ? x.d.nombre : '', version: x.v, por: x.d.versionPor || '', nombre: x.d.nombre || '',
+          aviso: (x.d.controles || []).filter(c => c && c.aviso).map(c => String(c.aviso)).join(' · ') }
+      : { k: s.k, estado, link: docLinkSeguro(x.c.l), num: x.c.n, arch: x.c.a, carpeta: lectura.fecha, version: x.v, por: x.c.vp || '', nombre: x.c.a || '' };
+    if(mejor && mejor.v !== 'draft') return chipDe(mejor, 'ok');
     const mal = ds.find(d => d.estado === 'no_coincide');
     if(mal) return { k: s.k, estado: 'mal', link: docLinkSeguro(mal.drive), num: mal.numero, clave: mal.clave, motivos: docsMotivosNoCoincide(mal) };
-    const fc = enCarpeta.find(x => x.k === s.k);
-    if(fc) return { k: s.k, estado: 'ok', link: docLinkSeguro(fc.l), num: fc.n, arch: fc.a, carpeta: lectura.fecha };
+    if(mejor) return chipDe(mejor, 'draft');
     const pl = valor(enPlanilla[s.k]);
     if(pl && pl !== '-' && pl !== '--' && !lectura) return { k: s.k, estado: 'planilla', num: pl };
     if(todoSi) return { k: s.k, estado: 'planilla' };
@@ -13185,18 +13209,31 @@ function docsEstadoCarga(row){
   });
   const otros = docs.filter(d => !usados.has(d)).map(d => ({ k: docTipoEfectivo(d, row), estado: 'otro', link: docLinkSeguro(d.drive), num: d.numero }));
   const req = chips.filter(c => c.estado !== 'na'), hay = req.filter(c => c.estado === 'ok' || c.estado === 'planilla');
-  return { chips, otros, total: req.length, hay: hay.length, completa: hay.length === req.length, docs };
+  return { chips, otros, total: req.length, hay: hay.length, completa: hay.length === req.length, docs, drafts: chips.filter(c => c.estado === 'draft').length };
+}
+// Draft o final: "final" cuando el documento lo dice; "draft" cuando solo tenemos el borrador (no cuenta como recibido). Sin señal, como siempre.
+function docVersionTxt(c){
+  if(c.version === 'final') return 'Es el final' + (c.por ? ' (' + c.por + ')' : '');
+  if(c.version === 'draft') return 'Solo tenemos el draft' + (c.por ? ' (' + c.por + ')' : '') + '. Falta el final';
+  return 'No dice si es draft o final';
 }
 function docChip(c){
   const lab = DOC_TIPOS[c.k] || c.k; let num = (c.num ? ' <small>· ' + escaparHtml(String(c.num)) + '</small>' : '') + (c.arch ? ' <small>(' + escaparHtml(String(c.arch)) + ')</small>' : '');
+  const tag = c.version === 'final' ? '<span class="dc-tag">final</span>' : c.version === 'draft' ? '<span class="dc-tag">draft</span>' : '';
   if(c.estado === 'na') return '<span class="dc dc-na">' + lab + ' <small>(' + escaparHtml(c.nota) + ')</small></span>';
   if(c.estado === 'no') return '<span class="dc dc-no" title="Todavía no llegó">' + lab + '</span>';
+  if(c.estado === 'draft'){
+    const t = escaparHtml(docVersionTxt(c) + (c.nombre ? ' · ' + c.nombre : '') + (c.carpeta ? ' · carpeta leída ' + carpFechaCorta(c.carpeta) : ''));
+    return c.link ? '<a class="dc dc-dr" href="' + escaparHtml(c.link) + '" target="_blank" rel="noopener" title="' + t + ' · abrir el PDF en Drive">' + lab + num + tag + '</a>'
+                  : '<span class="dc dc-dr" title="' + t + '">' + lab + num + tag + '</span>';
+  }
   if(c.carpeta) return (c.link ? '<a class="dc dc-ok" href="' + escaparHtml(c.link) + '" target="_blank" rel="noopener"' : '<span class="dc dc-ok"')
-    + ' title="Está en la carpeta de Drive (leída ' + escaparHtml(carpFechaCorta(c.carpeta)) + ')' + (c.arch ? ': ' + escaparHtml(c.arch) : '') + '">' + lab + (c.num ? ' <small>· ' + escaparHtml(String(c.num)) + '</small>' : '') + (c.link ? '</a>' : '</span>');
+    + ' title="Está en la carpeta de Drive (leída ' + escaparHtml(carpFechaCorta(c.carpeta)) + ')' + (c.arch ? ': ' + escaparHtml(c.arch) : '') + '. ' + escaparHtml(docVersionTxt(c)) + '">' + lab + (c.num ? ' <small>· ' + escaparHtml(String(c.num)) + '</small>' : '') + tag + (c.link ? '</a>' : '</span>');
   if(c.estado === 'planilla') return '<span class="dc dc-pl" title="Está anotado en la planilla, pero el PDF no pasó por n8n">' + lab + num + '</span>';
   const cls = c.estado === 'mal' ? 'dc-mal' : c.estado === 'otro' ? 'dc-otro' : 'dc-ok';
-  const tit = escaparHtml((c.estado === 'mal' ? 'No coincide con la planilla: ' + ((c.motivos || []).join(' · ') || 'sin detalle') : 'Llegó') + (c.aviso ? '. Ojo: ' + c.aviso : ''));
+  const tit = escaparHtml((c.estado === 'mal' ? 'No coincide con la planilla: ' + ((c.motivos || []).join(' · ') || 'sin detalle') : 'Llegó. ' + docVersionTxt(c)) + (c.aviso ? '. Ojo: ' + c.aviso : ''));
   if(c.aviso) num += ' <small class="dc-aviso" title="' + escaparHtml(c.aviso) + '">⚠</small>';
+  if(c.estado === 'ok') num += tag;
   return c.link ? '<a class="dc ' + cls + '" href="' + escaparHtml(c.link) + '" target="_blank" rel="noopener" title="' + tit + ' · abrir el PDF en Drive">' + lab + num + '</a>'
                 : '<span class="dc ' + cls + '" title="' + tit + ' (todavía sin link de Drive)">' + lab + num + '</span>';
 }
@@ -13422,16 +13459,16 @@ function renderDocumentos(){
   const cargas = docsCargasListadas().map(r => ({ r, e: docsEstadoCarga(r) }));
   const q = _docsBusca.trim().toLowerCase();
   const enBusca = cargas.filter(x => !q || docsTextoCarga(x.r).indexOf(q) >= 0 || x.e.docs.some(d => (d.numero + ' ' + d.nombre).toLowerCase().indexOf(q) >= 0));
-  const falt = enBusca.filter(x => !x.e.completa), comp = enBusca.filter(x => x.e.completa);
-  const lista = _docsFiltro === 'completas' ? comp : _docsFiltro === 'todas' ? enBusca : falt;
+  const falt = enBusca.filter(x => !x.e.completa), comp = enBusca.filter(x => x.e.completa), drf = enBusca.filter(x => x.e.drafts);
+  const lista = _docsFiltro === 'completas' ? comp : _docsFiltro === 'todas' ? enBusca : _docsFiltro === 'drafts' ? drf : falt;
   const chip = (k, t, n) => '<button class="chip-f' + (_docsFiltro === k ? ' on' : '') + '" onclick="docsFiltrar(\'' + k + '\')">' + t + ' <b>' + n + '</b></button>';
   html += '<div class="doc-sec">Set de documentos por carga · ' + lab + '</div>'
-    + '<div class="doc-barra">' + chip('faltantes', 'Con faltantes', falt.length) + chip('completas', 'Completas', comp.length) + chip('todas', 'Todas', enBusca.length)
+    + '<div class="doc-barra">' + chip('faltantes', 'Con faltantes', falt.length) + (drf.length || _docsFiltro === 'drafts' ? chip('drafts', 'Con drafts', drf.length) : '') + chip('completas', 'Completas', comp.length) + chip('todas', 'Todas', enBusca.length)
     + (_docsFiltro === 'faltantes' ? '<span class="falt-ver">Ver: <button class="chip-f' + (_docsAgrupar === 'quien' ? ' on' : '') + '" onclick="docsAgrupar(\'quien\')">Por quién los manda</button><button class="chip-f' + (_docsAgrupar === 'carga' ? ' on' : '') + '" onclick="docsAgrupar(\'carga\')">Por carga</button></span>' : '')
     + '<span style="flex:1"></span><input id="docs-busca" class="doc-buscar" placeholder="Buscar lote, BL, contenedor, cliente…" value="' + escaparHtml(_docsBusca) + '" oninput="docsBuscar(this.value)">'
     + '<button class="btn" onclick="docsRecargar()">↻ Actualizar</button></div>';
   if(_docsFiltro === 'faltantes' && _docsAgrupar === 'quien'){ html += docsGruposHtml(lista) + docsClientesHtml(); cont.innerHTML = html; const b0 = document.getElementById('docs-busca'); if(b0 && window._docsFocoBusca){ b0.focus(); b0.setSelectionRange(b0.value.length, b0.value.length); window._docsFocoBusca = false; } return; }
-  if(!lista.length) html += '<div class="empty"><div class="empty-icon">✓</div>' + (_docsFiltro === 'faltantes' ? 'Ninguna carga con documentos faltantes.' : 'No hay cargas para mostrar.') + '</div>';
+  if(!lista.length) html += '<div class="empty"><div class="empty-icon">✓</div>' + (_docsFiltro === 'faltantes' ? 'Ninguna carga con documentos faltantes.' : _docsFiltro === 'drafts' ? 'Ninguna carga con documentos en draft.' : 'No hay cargas para mostrar.') + '</div>';
   lista.slice(0, 150).forEach(x => { html += docCardCarga(x.r, x.e); });
   if(lista.length > 150) html += '<div class="doc-sub" style="padding:8px 0;">Se muestran las primeras 150: usá el buscador para encontrar las demás.</div>';
   html += docsClientesHtml();
@@ -13743,10 +13780,10 @@ function menuDocsHtml(row){
   const cab = '<div class="dm-cab"><b>' + (t(COL.CUSTOMER) || '—') + '</b> · ' + t(COL.PRODUCT) + '<div class="dm-sub">fila ' + row._sheetRow + ' · lote ' + (t(COL.LOTS) || '—') + '</div></div>';
   if(!_docsListo) return cab + '<div class="dm-sub" style="padding:8px 12px;">' + (_docsError ? escaparHtml(_docsError) : 'Leyendo los documentos…') + '</div>';
   const r = docsFaltantesReclamo(row), e = r.e;
-  const icono = { ok: '✓', planilla: '✓', no: '✗', mal: '!' };
+  const icono = { ok: '✓', planilla: '✓', no: '✗', mal: '!', draft: '◐' };
   const docs = e.chips.filter(c => c.estado !== 'na').map(c => {
-    const lab = escaparHtml(DOC_TIPOS[c.k] || c.k) + (c.num ? ' <small>· ' + escaparHtml(String(c.num)) + '</small>' : '');
-    const tit = c.estado === 'no' ? 'Falta' : c.estado === 'mal' ? escaparHtml('No coincide con la planilla: ' + ((c.motivos || []).join(' · ') || 'sin detalle')) : c.estado === 'planilla' ? 'Está en la planilla (el PDF no pasó por n8n)' : 'Llegó';
+    const lab = escaparHtml(DOC_TIPOS[c.k] || c.k) + (c.num ? ' <small>· ' + escaparHtml(String(c.num)) + '</small>' : '') + (c.version && (c.estado === 'ok' || c.estado === 'draft') ? ' <span class="dm-ver">' + c.version + '</span>' : '');
+    const tit = c.estado === 'draft' ? escaparHtml(docVersionTxt(c)) : c.estado === 'no' ? 'Falta' : c.estado === 'mal' ? escaparHtml('No coincide con la planilla: ' + ((c.motivos || []).join(' · ') || 'sin detalle')) : c.estado === 'planilla' ? 'Está en la planilla (el PDF no pasó por n8n)' : escaparHtml('Llegó. ' + docVersionTxt(c));
     const por = c.estado === 'mal' && c.clave ? '<button class="dm-por" role="menuitem" onclick="cerrarMenuDocs();docsVerPorQue(_docsRefs[' + docsRefClave(c.clave) + '])">Ver por qué</button>' : '';
     return '<div class="dm-doc ' + c.estado + '" title="' + tit + '"><span class="i">' + icono[c.estado] + '</span>' + (c.link ? '<a href="' + escaparHtml(c.link) + '" target="_blank" rel="noopener">' + lab + '</a>' : '<span>' + lab + '</span>') + por + '</div>';
   }).join('');
@@ -13775,7 +13812,11 @@ function menuDocsHtml(row){
 const HOJA_CARPETAS = 'CARPETAS_LEIDAS';
 const CARP_ENCABEZADOS = ['Negocio', 'Fila', 'Lote', 'Carpeta', 'Ruta', 'Última lectura a mano', 'Quién', 'Archivos', 'Nuevos', 'Documentos en la carpeta'];
 // Lo que se reconoció en la carpeta (para los tildes del set de documentos): [{ k: tipo, n: número, a: archivo, l: link }]
-const carpDocsDe = archivos => [].concat(...archivos.map(a => carpDocsArchivo(a).filter(d => d.tipo && d.tipo !== 'otro').map(d => ({ k: d.tipo, n: d.numero || '', a: a.name || '', l: a.webViewLink || '' }))));
+// v: draft / final ('' si no dice), vp: por qué
+const carpDocsDe = archivos => [].concat(...archivos.map(a => carpDocsArchivo(a).filter(d => d.tipo && d.tipo !== 'otro').map(d => Object.assign({ k: d.tipo, n: d.numero || '', a: a.name || '', l: a.webViewLink || '' },
+  carpVerDe(a, d).v ? { v: carpVerDe(a, d).v, vp: carpVerDe(a, d).por } : {}))));
+// La version de un documento del archivo: la suya (si la IA la dijo para ese documento) o la del archivo
+function carpVerDe(a, d){ return d && (d.version === 'draft' || d.version === 'final') ? { v: d.version, por: d.versionPor || '' } : { v: a.version || '', por: a.versionPor || '' }; }
 function carpDocsLeer(txt){ try{ const v = JSON.parse(txt || ''); return Array.isArray(v) ? v : null; }catch(e){ return null; } }
 // La última lectura a mano de la carpeta de esta carga (null si nunca se leyó con el hub nuevo, o si la fila ya tiene otro lote)
 function carpLecturaDe(row){
@@ -13814,6 +13855,42 @@ function carpNumeroPorNombre(nombre, tipo){
   if(tipo === 'fc_proveedor'){ const m = n.match(/COMPTIPO_\d+_\d+_0*(\d+)/) || n.match(/^\d{1,2}-(\d{3,5})/) || n.match(/\b(?:FC|FACT(?:URA)?)\s*(?:N\S{0,2}\s*)?0*(\d{3,6})\b/); return m ? m[1] : ''; }
   return '';
 }
+// Draft o final de un documento: por el TEXTO del PDF (lo mas seguro) y, si no dice nada, por el NOMBRE del archivo. Devuelve { v: 'final' | 'draft' | '', por }.
+// Mismas reglas en el hub (versionDoc), en el lector de mails (n8n docs_leer.js) y en el de carpetas (n8n carpetas_clasificar.js): un test verifica que den lo mismo.
+// - BL de Maersk: el final dice "CERTIFIED TRUE COPY" (y el archivo se llama "<nro>_CertifiedTrueCopy.pdf"); el draft dice "VERIFY COPY".
+// - Fito: el draft dice "SOLICITUD" y el final "COPIA".
+// - Cualquier documento: "DRAFT", "BORRADOR", "PROOF COPY", "FOR APPROVAL" es draft (en facturas "DRAFT" no cuenta: "sight draft" es una forma de pago).
+// El lector de PDF a veces parte las palabras ("VERIFY\nCOPY"): los sellos de varias palabras se buscan en el texto sin espacios.
+// Si hay señales de los dos lados no se decide; sin ninguna señal, tampoco ('': el hub lo muestra como llegado, sin decir final).
+function versionDoc(tipo, nombre, texto) {
+  const t = String(texto || '').toUpperCase(), c = t.replace(/[^A-Z0-9]/g, '');
+  const n = String(nombre || '').toUpperCase().replace(/\.[A-Z0-9]{2,4}$/, '').replace(/[_\-.]+/g, ' ');
+  const factura = /^(fc_|proforma|nota_credito)/.test(String(tipo || ''));
+  const decidir = (fin, dra) => fin && !dra ? { v: 'final', por: fin } : dra && !fin ? { v: 'draft', por: dra } : null;
+  if (c) {
+    let fin = '', dra = '';
+    if (c.indexOf('CERTIFIEDTRUECOPY') >= 0) fin = 'dice CERTIFIED TRUE COPY';
+    if (c.indexOf('VERIFYCOPY') >= 0) dra = 'dice VERIFY COPY';
+    if (!factura && /\bDRAFT\b/.test(t)) dra = dra || 'dice DRAFT';
+    if (/\bBORRADOR\b|PROOF\s+COPY|FOR\s+APPROVAL/.test(t)) dra = dra || 'dice que es un borrador';
+    if (tipo === 'fito') {
+      if (/\bCOPIA\b/.test(t)) fin = fin || 'dice COPIA';
+      if (c.indexOf('SOLICITUD') >= 0) dra = dra || 'dice SOLICITUD';
+    }
+    const r = decidir(fin, dra);
+    if (r) return r;
+  }
+  let fin = '', dra = '';
+  if (/CERTIFIED\s*TRUE\s*COPY/.test(n)) fin = 'el archivo dice CERTIFIED TRUE COPY';
+  else if (/\bFINAL\b/.test(n)) fin = 'el archivo dice FINAL';
+  else if (/\bORIGINAL\b/.test(n)) fin = 'el archivo dice ORIGINAL';
+  if (/\bDRAFT\b|BORRADOR|PRELIMINAR|FOR APPROVAL|\bPROOF\b|VERIFY\s*COPY/.test(n)) dra = 'el archivo dice que es un draft';
+  if (tipo === 'fito') {
+    if (/\bCOPIA\b/.test(n)) fin = fin || 'el archivo dice COPIA';
+    if (/SOLICITUD/.test(n)) dra = dra || 'el archivo dice SOLICITUD';
+  }
+  return decidir(fin, dra) || { v: '', por: '' };
+}
 // Un archivo de la carpeta: qué es por el nombre ("" = no se sabe) y si ya está en DOCUMENTOS
 function carpClasificar(a, negocio){
   // igual que el lector de n8n: en Buzaram "…VENTA_CREDITO_A4887…" es la factura de Buzaram; la NOTA_DE_CREDITO, una nota de crédito
@@ -13824,7 +13901,9 @@ function carpClasificar(a, negocio){
   }
   if(/NOTA[\s_-]*DE[\s_-]*CR[ÉE]DITO/i.test(a.name)) return { tipo: 'nota_credito', numero: '', detalle: 'nota de crédito (por el nombre)', via: 'carpeta' };
   const tipo = carpTipoPorNombre(a.name, negocio);
-  return tipo ? { tipo, numero: carpNumeroPorNombre(a.name, tipo), detalle: 'reconocido por el nombre del archivo', via: 'carpeta' } : { tipo: '', numero: '', detalle: '', via: '' };
+  if(!tipo) return { tipo: '', numero: '', detalle: '', via: '' };
+  const ver = versionDoc(tipo, a.name, '');
+  return { tipo, numero: carpNumeroPorNombre(a.name, tipo), detalle: 'reconocido por el nombre del archivo', via: 'carpeta', version: ver.v, versionPor: ver.por };
 }
 const carpYaEnDocs = id => _docs.some(d => d.clave === 'carpeta|' + id || String(d.clave || '').indexOf('carpeta|' + id + '|') === 0 || (d.drive && d.drive.indexOf('/d/' + id) >= 0));
 const carpLeible = a => /pdf|image\/(png|jpe?g|webp|gif)/i.test(a.mimeType || '') && Number(a.size || 0) <= 12e6;
@@ -13897,10 +13976,39 @@ async function carpLeer(idx){
   const archivos = ((await r.json()).files || []).map(a => carpConAnotado(Object.assign({}, a, carpClasificar(a, neg), { ya: carpYaEnDocs(a.id) })));
   _carp.res = { neg, fila: row._sheetRow, idx, lote: String(row[COL.LOTS] || '').trim(), carpeta, ruta: carpeta.nombre || carpeta.ruta || '', archivos };
   _carp.ensenando = null;
+  await carpVersionesPorTexto(archivos);   // BL, fito y origen: ¿draft o final? (por el texto del PDF, sin IA)
   await carpAnotar();   // lo que se reconoce se anota solo en DOCUMENTOS (pedido del usuario)
   await carpRegistrar(_carp.res);
   carpPintar();
   carpRepintarTildes();
+}
+// BL, fito y origen que no dicen en el nombre si son draft o final: se baja el PDF y se mira el texto (pdf.js, gratis). Hasta 10 por lectura.
+// Un escaneo sin texto queda sin decir (se puede leer con IA si no se sabía qué era).
+const CARP_VER_LEER = ['bl', 'fito', 'origen'];
+const CARP_PDF_ESPERA = 15000;   // ms que se espera al lector de PDF antes de seguir sin él
+async function textoDePdf(buf, maxPag){
+  const lib = await cargarPdfJs();
+  const doc = await lib.getDocument({ data: new Uint8Array(buf) }).promise;
+  let t = '';
+  for(let i = 1; i <= Math.min(doc.numPages || 1, maxPag || 3); i++){ const pg = await doc.getPage(i); const tc = await pg.getTextContent(); t += tc.items.map(x => x.str || '').join(' ') + '\n'; }
+  return t;
+}
+async function carpVersionesPorTexto(archivos){
+  const leer = archivos.filter(a => !a.descartado && !a.version && /pdf/i.test(a.mimeType || '') && Number(a.size || 0) <= 12e6
+    && carpDocsArchivo(a).some(d => CARP_VER_LEER.indexOf(d.tipo) >= 0 && !d.version)).slice(0, 10);
+  if(!leer.length) return;
+  // Si el lector de PDF no se baja (sin conexión, bloqueado), no se espera para siempre: se sigue sin decir draft o final.
+  try{ await Promise.race([cargarPdfJs(), new Promise((_, no) => setTimeout(() => no(new Error('el lector de PDF no cargó')), CARP_PDF_ESPERA))]); }
+  catch(e){ console.warn('draft o final por el texto:', e.message || e); return; }
+  for(const a of leer){
+    try{
+      const r = await fetch('https://www.googleapis.com/drive/v3/files/' + a.id + '?alt=media&supportsAllDrives=true', { headers: { Authorization: 'Bearer ' + accessToken } });
+      if(!r.ok) continue;
+      const tipo = (carpDocsArchivo(a).find(d => CARP_VER_LEER.indexOf(d.tipo) >= 0) || {}).tipo;
+      const ver = versionDoc(tipo, a.name, await textoDePdf(await r.arrayBuffer(), 3));
+      if(ver.v) Object.assign(a, { version: ver.v, versionPor: ver.por });
+    }catch(e){ console.warn('draft o final', a.name, e); }
+  }
 }
 // Los tildes del set de documentos salen de la última lectura de la carpeta: se repinta lo que esté abierto
 function carpRepintarTildes(){
@@ -13946,7 +14054,9 @@ function carpConAnotado(a){
   const fs = carpFilasDe(a); if(!fs.length) return a;
   const act = fs.filter(d => d.estado !== 'descartado' && d.tipo);
   if(!act.length) return Object.assign(a, { docs: [], descartado: true });
-  return Object.assign(a, { docs: act.map(d => ({ tipo: d.tipo, numero: d.numero || '' })), tipo: act[0].tipo, numero: act[0].numero || '', aMano: act.some(d => /a mano/.test(d.via || '')) });
+  const conV = act.find(d => d.version);
+  return Object.assign(a, { docs: act.map(d => ({ tipo: d.tipo, numero: d.numero || '', version: d.version || '', versionPor: d.versionPor || '' })), tipo: act[0].tipo, numero: act[0].numero || '', aMano: act.some(d => /a mano/.test(d.via || '')) },
+    conV && !a.version ? { version: conV.version, versionPor: conV.versionPor || '' } : {});
 }
 // Tipos que se pueden elegir a mano o que puede contestar la IA, según el negocio (la factura al cliente es de AXT o de Buzaram, nunca de los dos)
 const carpTiposDe = neg => ['bl', 'fc_proveedor', neg === 'buzaram' ? 'fc_buzaram' : 'fc_axt', neg === 'buzaram' ? 'fc_buzaram_serv' : 'fc_axt_serv', 'packing', 'origen', 'fito', 'isf', 'jla', 'non_gmo', 'seguro', 'shipping', 'aviso_salida', 'proforma', 'planilla']
@@ -13999,7 +14109,7 @@ async function carpEnsenarGuardar(i){
 }
 const CARP_TIPOS_IA = ['bl', 'fc_proveedor', 'fc_axt', 'fc_buzaram', 'packing', 'origen', 'fito', 'isf', 'jla', 'non_gmo', 'seguro', 'shipping', 'aviso_salida', 'proforma', 'planilla', 'otro'];
 const ESQ_CARPETA_IA = { type: 'object', additionalProperties: false, required: ['documentos', 'motivo'],
-  properties: { documentos: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['tipo', 'numero'], properties: { tipo: { type: 'string', enum: CARP_TIPOS_IA }, numero: { type: 'string' } } } },
+  properties: { documentos: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['tipo', 'numero', 'version'], properties: { tipo: { type: 'string', enum: CARP_TIPOS_IA }, numero: { type: 'string' }, version: { type: 'string', enum: ['draft', 'final', 'no_se'] } } } },
     motivo: { type: 'string' } } };
 const PEDIDO_CARPETA_IA = 'Este archivo es de una carga de maní (comercio exterior). Decí qué documento o documentos trae:\n'
   + 'bl = conocimiento de embarque (Bill of Lading); fc_proveedor = factura del exportador argentino (Argen Peanuts, Nutrin); '
@@ -14008,6 +14118,7 @@ const PEDIDO_CARPETA_IA = 'Este archivo es de una carga de maní (comercio exter
   + 'aviso_salida = aviso de salida; proforma = factura proforma; planilla = planilla del despachante; otro = cualquier otra cosa.\n'
   + 'Un mismo PDF puede traer VARIOS documentos (por ejemplo, todo el set escaneado junto: BL, factura, packing, origen, fito...). Mirá todas las páginas y poné en "documentos" cada uno que aparezca, una sola vez por tipo.\n'
   + '"numero": el número principal de cada documento si se lee con seguridad (número de BL, de factura o de certificado), copiado exacto; si no, "". '
+  + '"version": "draft" si es un borrador para revisar (dice DRAFT, VERIFY COPY, BORRADOR, FOR APPROVAL; un fito que dice SOLICITUD), "final" si es el definitivo (un BL que dice CERTIFIED TRUE COPY u ORIGINAL; un fito que dice COPIA), "no_se" si no se ve. '
   + '"motivo": una frase corta en español. No inventes.';
 async function carpLeerIA(){
   const res = _carp.res; if(!res) return;
@@ -14028,7 +14139,8 @@ async function carpLeerIA(){
       const x = extraerJsonIA(ia.texto);
       // la factura de un negocio no puede ir a una carga del otro: si la IA dice "factura de Buzaram" en AXT (o al revés), se descarta
       const vistos = new Set();
-      const docs = ((x && x.documentos) || []).filter(d => d && validos.indexOf(d.tipo) >= 0 && !vistos.has(d.tipo) && vistos.add(d.tipo)).map(d => ({ tipo: d.tipo, numero: String(d.numero || '').trim() }));
+      const docs = ((x && x.documentos) || []).filter(d => d && validos.indexOf(d.tipo) >= 0 && !vistos.has(d.tipo) && vistos.add(d.tipo))
+        .map(d => Object.assign({ tipo: d.tipo, numero: String(d.numero || '').trim() }, d.version === 'draft' || d.version === 'final' ? { version: d.version, versionPor: 'leído con IA' } : {}));
       if(!docs.length) throw new Error('la IA no contestó un tipo válido');
       const utiles = docs.filter(d => d.tipo !== 'otro');
       const final = utiles.length ? utiles : docs;
@@ -14108,7 +14220,7 @@ async function carpAnotar(){
   const lotes = t => (String(t || '').toUpperCase().replace(/_/g, ' ').match(/(?<![A-Z0-9])[A-Z0-9]{2,5}-(?:\d{6}-AP|\d{4})(?![0-9])/g) || []).filter(l => /[A-Z]/.test(l.split('-')[0]));
   const values = aun.map(({ a, d, clave }) => [clave, String(a.modifiedTime || '').slice(0, 16).replace('T', ' '), ahoraAR, res.neg === 'buzaram' ? 'Buzaram' : 'AXT', String(res.fila),
     lotes(a.name).join(', ') || res.lote, d.tipo, d.numero || '', a.name, 'Carpeta de Drive (hub)', res.ruta, 'en carpeta', a.detalle || 'reconocido por el nombre del archivo', a.via || 'carpeta', '', a.webViewLink || '',
-    JSON.stringify({ origen: 'carpeta', folderId: res.carpeta.id, hub: true })]);
+    JSON.stringify(Object.assign({ origen: 'carpeta', folderId: res.carpeta.id, hub: true }, carpVerDe(a, d).v ? { version: carpVerDe(a, d).v, versionPor: carpVerDe(a, d).por } : {}))]);
   const r = await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + cfg.hubSheetId + '/values/' + encodeURIComponent(HOJA_DOCUMENTOS + '!A:Q') + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',
     { method: 'POST', headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' }, body: JSON.stringify({ values }) });
   if(!r.ok){ showToast('No pude anotar en DOCUMENTOS (HTTP ' + r.status + '). No se cambió nada.', 'err'); return 0; }
@@ -16348,7 +16460,7 @@ const MC_HOJA = 'MAILS_CARGA';
 const MC_ENCABEZADOS = ['Clave', 'Fecha', 'Usuario', 'Estado', 'Negocio', 'Fila', 'Asunto', 'Detalle'];
 const MC_DIAS = 30;   // hasta cuantos dias para atras se buscan mails
 const MC_CONSULTAS = {
-  argen:  '{subject:"SOLICITUD DE EXPORTACION" subject:"SOLICITUD DE EXPORTACIÓN"} from:argenpeanuts.com.ar has:attachment',
+  argen:  '{subject:"SOLICITUD DE EXPORTACION" subject:"SOLICITUD DE EXPORTACIÓN"} {from:argenpeanuts.com.ar from:nutrin.com.ar} has:attachment',
   nutrin: 'subject:"CARGAS NUTRIN" from:nutrin.com.ar has:attachment'
 };
 // Nutrin a veces NO manda el "CARGAS NUTRIN": contesta las instrucciones de carga en el hilo de la confirmación de booking del forwarder
@@ -16405,6 +16517,17 @@ async function mcAdjuntoBytes(msgId, a){
   return b64urlBytes(j.data).buffer;
 }
 // Los mails se identifican por su asunto. Las respuestas y reenvios (RE:, Fwd:) se ignoran: solo cuenta el original.
+// Solicitud de Argen: la manda Argen, o alguien de Nutrin (Josefina la manda desde su casilla de Nutrin; pasó el 10/12/2026
+// con CTTO 26084 Norfolk y no la tomaba nadie). Nutrin manda sus cargas con otro asunto ("CARGAS NUTRIN").
+function esSolicitudDeArgen(de) {
+  return /argenpeanuts\.com\.ar|nutrin\.com/i.test(String(de || ''));
+}
+// Negocio de una solicitud de Argen: AXT. Si la manda alguien de Nutrin y es harina o aceite, no se decide solo:
+// queda sin negocio para elegirlo a mano (regla del usuario, 11/12/2026).
+function negocioDeArgen(de, producto) {
+  if (/nutrin\.com/i.test(String(de || '')) && /flour|harina|\boil\b|aceite/i.test(String(producto || ''))) return '';
+  return 'axt';
+}
 function mcTipoDeAsunto(a){
   const s = String(a || '');
   if(/^\s*(re|rv|fw|fwd|reenv)\s*:/i.test(s)) return '';
@@ -16438,7 +16561,7 @@ async function mcBuscarMensajes(){
           if(mcTipoDeAsunto(limpio) === tipo && await mcEsPrimeroDeSuCadena(m)) t = tipo;
         }
         if(t !== tipo) continue;
-        if(tipo === 'argen' && !/argenpeanuts\.com\.ar/i.test(de)) continue;
+        if(tipo === 'argen' && !esSolicitudDeArgen(de)) continue;
         if(tipo === 'nutrin' && !/nutrin\.com/i.test(de)) continue;
         out.push({ id: m.id, threadId: m.threadId, tipo, asunto, de, fechaMs: Number(m.internalDate) || 0 });
       }
@@ -17237,7 +17360,8 @@ async function mcTarjetasArgen(m, full){
     const mfn = a.nombre.match(/Ctto\.?\s*([A-Z]{0,3}\d{4,6})/i);
     const contratoProv = mfn ? mfn[1].replace(/\D/g, '') : [...new Set(tx.contratos.map(x => x.replace(/\D/g, '')).filter(Boolean))].join(', ');
     const fuentes = Object.assign({ vessel: 'planilla (.xlsx)', port: 'planilla (.xlsx)', eta: 'planilla (.xlsx)', product: 'planilla (.xlsx)', tns: 'planilla (.xlsx)', priceFOB: 'planilla (.xlsx)', lots: 'planilla (.xlsx)', contractProv: mfn ? 'nombre de la planilla' : 'asunto del mail' }, tx.fuentes);
-    out.push(mcNuevaTarjeta({ clave: m.id + '|' + a.nombre, tipo: 'argen', negocio: 'axt', motivoNegocio: 'Argen Peanuts siempre va a AXT', archivo: a.nombre, data, mail,
+    const negA = negocioDeArgen(m.de, data.product);
+    out.push(mcNuevaTarjeta({ clave: m.id + '|' + a.nombre, tipo: 'argen', negocio: negA, motivoNegocio: negA ? 'Argen Peanuts siempre va a AXT' : 'La mandaron desde Nutrin y es harina o aceite: elegí el negocio', archivo: a.nombre, data, mail,
       candidatos: [consigP], contractProv: contratoProv, fuentesCliente: fuenteP, consol: tx.consol ? tx.consol.iso : '', containers: sug.texto, pol: polI.pol, fuentes: Object.assign(fuentes, { pol: polI.fuente }, sug.cambio ? { contenedores: 'por las toneladas de la planilla (el mail decía ' + tx.contenedores + ')' } : {}), avisos: comunes.filter(x => !(Object.keys(porCtto).length && /No encontré el consignatario/.test(x))).concat(avisoP, sug.aviso ? [sug.aviso] : []),
       hints: { consignatario: consigP, contratos: tx.contratos.join(', '), destino: tx.destino }, ia: { texto: tx, ia } }));
   }
@@ -18031,7 +18155,7 @@ function mcTarjetaDePropuesta(m, p){
   const q = p.propuesta || {}, data = q.data || {};
   const resto = p.clave.slice(p.clave.indexOf('|') + 1);
   const tipo = q.tipo || p.tipo || m.tipo;
-  const neg = tipo === 'argen' ? { negocio: 'axt', motivo: 'Argen Peanuts siempre va a AXT' } : mcNegocioNutrin(data);
+  const neg = tipo === 'argen' ? (negocioDeArgen(m.de || q.de, data.product) ? { negocio: 'axt', motivo: 'Argen Peanuts siempre va a AXT' } : { negocio: '', motivo: 'La mandaron desde Nutrin y es harina o aceite: elegí el negocio' }) : mcNegocioNutrin(data);
   const fuentes = {};
   Object.keys(data).forEach(k => { fuentes[k] = conCita('n8n (versión ' + (p.version || '?') + ')', citaIA(q, k)); });
   const avisos = (Array.isArray(q.avisos) ? q.avisos : []).concat(p.avisos ? String(p.avisos).split(/\s*\|\s*/).filter(Boolean) : []);
@@ -18162,6 +18286,9 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
+  { fecha: '11/12/2026', versiones: ['etapa1-2026-12-11'], cambio: 'Etapa 1: también toma la SOLICITUD DE EXPORTACION de Argen que manda Josefina (o cualquiera) desde Nutrin: va a AXT, salvo que sea harina o aceite (ahí se elige el negocio a mano). La del CTTO 26084 Norfolk (carga 11/12) no la tomaba ni n8n ni el hub', control: 'Pendientes: aparece la carga del CTTO 26084 Norfolk (4x40 HC, carga 11/12/2026); tarjeta Etapa 1: versión etapa1-2026-12-11' },
+  { fecha: '09/12/2026', versiones: ['docs-2026-12-09'], cambio: 'Documentos: cada documento dice si es draft o final (por el texto del PDF y el nombre: BL de Maersk "VERIFY COPY" = draft y "CERTIFIED TRUE COPY" = final; fito "SOLICITUD" = draft y "COPIA" = final; "DRAFT", "BORRADOR"... = draft). Va en la columna Q de DOCUMENTOS. También reconoce el BL de Maersk aunque el lector parta las palabras ("B ill of Lading") y lee el número de "B/L: 279519034"', control: 'Documentos: un BL draft de Maersk aparece en naranja con la marca DRAFT y no cuenta en el x/y; cuando llega el final queda en verde con FINAL; tarjeta Documentos: versión docs-2026-12-09' },
+  { fecha: '09/12/2026', versiones: ['carpetas-2026-12-09'], cambio: 'Carpetas: draft o final por el nombre del archivo; los BL, fitos y orígenes que no lo dicen en el nombre se leen por dentro con IA (Haiku, centavos, dentro del tope de US$ 2) solo para saberlo. Si no hay cupo, se anotan igual sin decir', control: 'Documentos: un fito subido a mano a la carpeta que dice SOLICITUD aparece como DRAFT; tarjeta Carpetas: versión carpetas-2026-12-09' },
   { fecha: '01/12/2026', versiones: ['docs-2026-12-01'], cambio: 'Documentos: un CO escaneado que llega solo ("SCAN CO ARGEN FC 1385", sin la factura en el mismo mail, como los que manda Victoria de PCS) se ata a la carga que tiene esa factura en Invoice Proveedor. Antes quedaban en "revisar" (14 CO del 01/12). Si la factura está en AXT y en Buzaram, no se elige: a revisar', control: 'Documentos: los CO de las FC 1375 a 1387 salen de "Necesita que hagas algo" y aparecen tildados en sus cargas; tarjeta Documentos: versión docs-2026-12-01' },
   { fecha: '30/11/2026', versiones: ['docs-2026-11-30'], cambio: 'Documentos: también lee los mails del despachante (PCS, pcsargentina.com). Los fitos de TOS0-0404, 0405 y 0406 los mandó Walter Garay de PCS y n8n no los miraba (solo Argen, Nutrin, Transcargo, AXT, Newsan y operaciones@)', control: 'Documentos: los fitos 0-AR-US-2054297/2054298/2054300 de las filas de TOS0-0404/05/06 aparecen tildados; tarjeta Documentos: versión docs-2026-11-30' },
   { fecha: '30/11/2026', versiones: ['etapa1-2026-11-30'], cambio: 'Etapa 1: también prepara las cargas de Nutrin que llegan como respuesta en el hilo de la confirmación de booking del forwarder ("Re: - Booking Confirmation - NUTRIN (BUZARAM)…"), sin el mail «CARGAS NUTRIN». Busca los mails de Nutrin con PDF que dicen "instrucciones de carga" y toma el primero de Nutrin de cada hilo. Pasó con C-4908, C-4906/4907 y C-4925', control: 'Mails de carga: aparecen C-4908 (EBKG19685771) y C-4906/4907 (EBKG19685758) preparadas; tarjeta Etapa 1: versión etapa1-2026-11-30' },
