@@ -3048,6 +3048,19 @@ async function solicitarFCBulk(rowIndices){
   await pintarCeldas(sheetRowsDe(r.idx), COL.LOMBARD, COLOR_NARANJA);
   await loadLog();
   await loadData();
+  return true;
+}
+
+// Desde la alerta "FC para pedir": la Solicitud FC del embarque y, atado, el aviso al cliente de esas mismas cargas
+// (pedido del usuario, 14/12/2026). El aviso pasa por su confirmacion de siempre: si no lo queres ahora, Cancelar.
+// loadData cambia los indices: las cargas se vuelven a buscar por su fila de la planilla.
+async function pedirFCLista(idxs){
+  const hojas = (idxs || []).map(i => (filaPorIdx(i) || {})._sheetRow).filter(Boolean);
+  const ok = await solicitarFCBulk(idxs);
+  if(!ok) return;
+  const nuevos = hojas.map(n => allRows.findIndex(r => r._sheetRow === n))
+    .filter(i => i >= 0 && !String(allRows[i][COL.CLIENTE_ENV] || '').trim());
+  if(nuevos.length) await avisoClienteBulk(nuevos);
 }
 
 // Una sola carga: pasa por el mismo camino que el bulk, para que no queden dos
@@ -3475,7 +3488,8 @@ async function loadData(){
       cargarColoresUsuario().catch(e => console.warn('colores:', e))
     ]).then(() => { if(currentView === 'cargas' && !formularioAbierto()) renderCargas(); });
     cargarComentarios().then(() => { if(currentView === 'cargas' && cargasVista === 'tabla') comPintar(); notasRefrescar(); }).catch(e => console.warn('comentarios:', e));
-    cargarDocumentos().then(() => { updateBadges(); docsPintarTabla(); if(currentView === 'documentos' && !formularioAbierto()) renderDocumentos(); }).catch(e => console.warn('documentos:', e));
+    cargarDocumentos().then(() => { updateBadges(); docsPintarTabla(); if(currentView === 'documentos' && !formularioAbierto()) renderDocumentos();
+      if(currentView === 'alertas' && !formularioAbierto()) renderAlertas(); }).catch(e => console.warn('documentos:', e));
   }catch(e){hideProgress();setSheetStatus('err','Error de conexión');console.error(e);}
 }
 
@@ -5894,7 +5908,9 @@ function getAlerts(){
   // updateBadges, renderAlertas y las badges del bottom nav pedian esto por separado
   // y se recalculaba tres veces por render. Ahora se calcula una sola vez por carga.
   const tmP = tmPendActivo();
-  const cacheKey = negocioActivo + '|' + allRows.length + '|' + _dataVersion + '|' + (tmP ? tmP.id : '');
+  // Documentos y el LOG llegan despues de las cargas: entran en la clave para que "FC para pedir" / "FC que no llega" se recalculen.
+  const cacheKey = negocioActivo + '|' + allRows.length + '|' + _dataVersion + '|' + (tmP ? tmP.id : '')
+    + '|' + (typeof _docs !== 'undefined' && _docsListo ? _docs.length : -1) + '|' + (typeof logRows !== 'undefined' ? logRows.length : 0);
   if(_alertsCache && _alertsKey === cacheKey) return _alertsCache;
 
   const alerts = [];
@@ -6058,6 +6074,23 @@ function getAlerts(){
     }
   });
 
+  // W6: embarques listos para pedir la FC (ya estan en Documentos los adjuntos de la Solicitud FC y no se pidio ni llego).
+  // Una alerta por embarque (grupoKeyFC), con un boton que arma la solicitud y despues el aviso al cliente.
+  fcListasParaPedir().forEach(g => {
+    const r0 = g.filas[0], esc = escaparHtml;
+    const eta0 = parseDate(r0[COL.ETA]);
+    const lotes = g.filas.map(r => String(r[COL.LOTS] || '').trim()).filter(Boolean);
+    const cust = String(r0[COL.CUSTOMER] || '—').trim(), n = g.filas.length;
+    alerts.push({
+      level:'warning', subtype:'fc_lista', rowIdx:g.idxs[0], dETA: eta0 ? Math.round((eta0 - today) / 86400000) : null,
+      title:`FC para pedir — ${esc(cust)}`,
+      meta:`${n} carga${n > 1 ? 's' : ''}  ·  Lotes: ${esc(lotes.join(', ') || '—')}  ·  Ya están ${FC_ADJ_TIPOS[negocioActivo === 'buzaram' ? 'buzaram' : 'axt'].map(fcAdjNombreTipo).join(' y ')} en Documentos`,
+      tags:[{label:esc(cust),cls:'customer'},{label:esc(String(r0[COL.VESSEL] || '—').trim()),cls:'vessel'},{label:esc(String(r0[COL.PORT] || '—').trim()),cls:'port'}],
+      logistics:{ containers:String(r0[COL.CONTAINERS] || '').trim(), booking:String(r0[COL.BOOKING] || '').trim(), bl:String(r0[COL.BL] || '').trim(), shipping:String(r0[COL.SHIPPING] || '').trim() },
+      actions:[{label:'📄 Pedir FC' + (n > 1 ? ' de las ' + n : '') + ' y avisar al cliente', onclick:`pedirFCLista([${g.idxs.join(',')}])`, isWrite:true}]
+    });
+  });
+
   // Tarifas nuevas de Transcargo para el negocio abierto (nunca las del otro): no es de una carga.
   if(tmP){
     alerts.push({
@@ -6072,7 +6105,7 @@ function getAlerts(){
   // Sort: critical first, then by urgency
   const order = {critical:0, warning:1, info:2};
   alerts.sort((a,b) => {
-    const lvl = (order[a.level]||2) - (order[b.level]||2);
+    const lvl = (order[a.level] ?? 2) - (order[b.level] ?? 2);   // con || la critica (0) valia 2 y quedaba mezclada con las info
     if(lvl !== 0) return lvl;
     const da = a.dETA !== null && a.dETA !== undefined ? a.dETA : 999;
     const db = b.dETA !== null && b.dETA !== undefined ? b.dETA : 999;
@@ -6234,6 +6267,7 @@ function renderAlertas(){
       {key:'cobro_prox',label:'Cobro próximo'},
       {key:'pagare_firma',label:'Pagaré sin firma'},
       {key:'docs_pendientes',label:'Docs pendientes'},
+      {key:'fc_lista',label:'FC para pedir'},
       {key:'fc_atrasada',label:'FC que no llega'},
       {key:'tarifario_mail',label:'Tarifas nuevas'},
     ],
@@ -13410,6 +13444,31 @@ function fcEstadoPedido(row){
   const habiles = diasHabilesDesde(p.fecha);
   return { fecha: p.fecha, quien: p.quien, habiles, atrasada: habiles >= FC_DIAS_HABILES };
 }
+// ── FC lista para pedir (14/12/2026) ──
+// Una carga esta lista para pedirle la FC a AXT / Buzaram cuando ya estan en Documentos (del negocio abierto, con su PDF en Drive)
+// los adjuntos de la Solicitud FC: AXT la FC del proveedor y el BL, Buzaram la FC del proveedor (FC_ADJ_TIPOS). Y todavia no se
+// pidio (ENVIO A LOMBARD vacio y sin "solicitud FC" en el LOG) ni llego. Se agrupa como la Solicitud FC (grupoKeyFC) y el embarque
+// aparece solo cuando TODAS sus cargas sin pedir estan listas: pedir una parte partiria el embarque en dos solicitudes.
+function fcListaFaltan(row){
+  const docs = docsDeCarga(row);
+  return FC_ADJ_TIPOS[negocioActivo === 'buzaram' ? 'buzaram' : 'axt'].filter(k => !docs.some(d => d.tipo === k && driveIdDeLink(d.drive)));
+}
+function fcSinPedir(row){
+  return !!String(row[COL.CUSTOMER] || '').trim() && !(COL.LOMBARD >= 0 && String(row[COL.LOMBARD] || '').trim()) && !fcPedidoDe(row) && !fcLlego(row);
+}
+function fcListasParaPedir(){
+  if(typeof _docs === 'undefined' || !_docsListo) return [];
+  const grupos = new Map();
+  allRows.forEach((row, idx) => {
+    if(!fcSinPedir(row)) return;
+    const k = grupoKeyFC(row);
+    if(!grupos.has(k)) grupos.set(k, { key: k, idxs: [], filas: [], completo: true });
+    const g = grupos.get(k);
+    g.idxs.push(idx); g.filas.push(row);
+    if(fcListaFaltan(row).length) g.completo = false;
+  });
+  return [...grupos.values()].filter(g => g.completo);
+}
 // Recordatorio a quien recibe la Solicitud de FC (mismos destinatarios que la solicitud: hoja CONTACTOS). Borrador, no se manda.
 async function recordarFC(idxs){
   const filas = (idxs || []).map(i => filaPorIdx(i)).filter(Boolean);
@@ -18401,6 +18460,7 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
+  { fecha: '14/12/2026', versiones: ['docs-2026-12-14'], cambio: 'Documentos: en la factura de Buzaram de una carga de harina (Peanut flour en la planilla) se controla que la factura diga "Peanut oil cake" y no "flour"', control: 'Documentos → No coinciden: una factura de harina que diga "flour" aparece con "Producto (pedimos Peanut oil cake…)"; tarjeta Documentos: versión docs-2026-12-14' },
   { fecha: '11/12/2026', versiones: ['docs-2026-12-11c'], cambio: 'Documentos: las toneladas de las facturas de Argen se leen bien aunque el lector de PDF pegue el año de la cosecha delante (la 1404 se leía 202625 tn en vez de 25). Solo afecta la comparación con el script (FC_PARALELO): en Cargas no se escriben toneladas', control: 'FC_PARALELO: la factura 1404 ya no figura con diferencia de toneladas; tarjeta Documentos: versión docs-2026-12-11c' },
   { fecha: '11/12/2026', versiones: ['docs-2026-12-11b'], cambio: 'Documentos: las facturas del proveedor de BUZARAM (Nutrin a "Buzaram Company S.A.") también se anotan solas en Cargas de Buzaram: Invoice Proveedor (últimos 4 dígitos) y Containers, por el lote y SOLO en celdas vacías. Cada factura va solo a la planilla de su negocio: si dice AXT/Lombard y la carga está en Buzaram (o al revés), o nombra a los dos, no se anota y queda para revisar. Las de Buzaram de los últimos 7 días se vuelven a pasar una vez', control: 'Documentos: una factura de Nutrin a Buzaram aparece "anotado" con su fila de Buzaram y en CARGAS de Buzaram se ve el número y el contenedor; tarjeta Documentos: versión docs-2026-12-11b' },
   { fecha: '11/12/2026', versiones: ['docs-2026-12-11'], cambio: 'Documentos: las facturas del proveedor de AXT (Argen y Nutrin) se anotan solas en Cargas: Invoice Proveedor (últimos 4 dígitos) y Containers, buscando la fila por el lote y SOLO en celdas vacías (lo cargado a mano nunca se pisa; si hay otro dato, avisa). Reemplaza las fórmulas que traían los datos del TEST API (se rompían al cargar a mano). Controles: la factura dice AXT Solutions o Lombard, el número y los lotes coinciden con el nombre del archivo. Las de los últimos 7 días se vuelven a pasar una vez para ponerse al día. Incluye el draft o final del 09/12. Buzaram, después', control: 'Documentos: una factura de Argen o Nutrin nueva aparece "anotado" con su fila y en Cargas se ve el número y el contenedor; FC_PARALELO sigue comparando contra el script; tarjeta Documentos: versión docs-2026-12-11' },
