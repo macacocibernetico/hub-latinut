@@ -17491,9 +17491,7 @@ function mcNuevaTarjeta(b){
   return { candidatos: (b.candidatos || []).filter(Boolean), fuentesCliente: b.fuentesCliente || '', clave: b.clave, tipo: b.tipo, negocio: b.negocio || '', motivoNegocio: b.motivoNegocio || '', item: it, fuentes: fuentes, hints: b.hints || {}, avisos: b.avisos || [], ia: b.ia || null, noCargable: b.noCargable || '', mail: b.mail, lotesCalidad: b.lotesCalidad || [] };
 }
 async function mcTarjetasArgen(m, full){
-  const xl = full.adjuntos.filter(a => /\.xlsx?$/i.test(a.nombre));
-  const prefer = xl.filter(a => /planilla/i.test(a.nombre));
-  const lista = prefer.length ? prefer : xl;
+  const lista = mcPlanillasArgen(full);
   const cuerpo = mcSinCitas(full.texto);
   const tx = mcLeerArgenTexto(m.asunto, cuerpo, m.fechaMs);
   const ia = await mcIaTextoArgen(m.asunto, cuerpo);
@@ -17596,6 +17594,28 @@ async function mcArmarTarjetas(m){
   const full = mcMensaje(await gmailJson('messages/' + m.id + '?format=full'));
   return m.tipo === 'argen' ? mcTarjetasArgen(m, full) : mcTarjetasNutrin(m, full);
 }
+// Las tarjetas de un mail: las que preparo n8n o, si no hay, las que arma el hub leyendo el mail.
+// Control: en una solicitud de Argen cada planilla del despachante (.xlsx) es UNA carga. Si n8n dejo menos cargas que planillas
+// (paso el 14/12/2026: juntó 4 planillas en una carga de 84,86 tn), no se usa lo de n8n: el hub lee cada planilla él mismo.
+function mcPlanillasArgen(full){
+  const xl = (full.adjuntos || []).filter(a => /\.xlsx?$/i.test(a.nombre));
+  const prefer = xl.filter(a => /planilla/i.test(a.nombre));
+  return prefer.length ? prefer : xl;
+}
+async function mcTarjetasDeMensaje(m){
+  const props = acPropuestasDeMensaje(m);
+  if(!props.length) return acTieneFilas(m) ? [] : await mcArmarTarjetas(m);
+  if(m.tipo === 'argen'){
+    const full = mcMensaje(await gmailJson('messages/' + m.id + '?format=full'));
+    const n = mcPlanillasArgen(full).length;
+    if(n > props.length){
+      const t = await mcTarjetasArgen(m, full);
+      t.forEach(c => { c.avisos = (c.avisos || []).concat('n8n juntó las ' + n + ' planillas de este mail en ' + props.length + ' carga' + (props.length === 1 ? '' : 's') + ': no se usa lo de n8n, el hub leyó cada planilla por separado.'); });
+      return t;
+    }
+  }
+  return props.map(p => mcTarjetaDePropuesta(m, p));
+}
 // Una carga con el mismo booking (o los mismos lotes) ya en la planilla: se avisa para no duplicarla.
 function mcDatalist(id, col){
   return '<datalist id="' + id + '">' + (col !== undefined && col >= 0 ? getUnique(col).map(x => '<option value="' + escH(x) + '">').join('') : '') + '</datalist>';
@@ -17676,7 +17696,7 @@ async function mcCargarTodo(){
       while(k < pend.length){
         const m = pend[k++];
         _mc.progreso.actual.push(m.asunto); mcPintarEstado();
-        try{ const props = acPropuestasDeMensaje(m); const t = props.length ? props.map(p => mcTarjetaDePropuesta(m, p)) : (acTieneFilas(m) ? [] : await mcArmarTarjetas(m)); _mc.cards.push(...t); _mc.vistos.add(m.id); _mc.nuevas += t.length; }
+        try{ const t = await mcTarjetasDeMensaje(m); _mc.cards.push(...t); _mc.vistos.add(m.id); _mc.nuevas += t.length; }
         catch(e){ console.warn('Mail de carga:', e); _mc.errores.push('No pude leer "' + m.asunto + '": ' + e.message); }
         _mc.progreso.hechos++; _mc.progreso.actual = _mc.progreso.actual.filter(a => a !== m.asunto);
         _mc.pendientes = Math.max(0, pend.length - _mc.progreso.hechos) + _mc.cards.filter(c => c.item.estado !== 'ok' && !c.noCargable).length; mcBadge();
@@ -18460,6 +18480,7 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
+  { fecha: '14/12/2026', versiones: ['etapa1-2026-12-14'], cambio: 'Etapa 1: en una solicitud de Argen con varias planillas del despachante, cada planilla sale como una carga aparte aunque compartan booking (el 14/12 el paso Normalizar v2 juntó 4 planillas con el booking 59346553 en una sola carga de 84,86 tn). Solo se juntan las líneas de una misma planilla. Si igual salen menos cargas que planillas, la carga queda en confianza baja con aviso; y el hub, si ve menos cargas preparadas que planillas, no usa lo de n8n y lee cada planilla él mismo', control: 'Mails de carga: la solicitud CTTO 26088/26086 Norfolk aparece como 4 cargas (una por planilla); tarjeta Etapa 1: versión etapa1-2026-12-14' },
   { fecha: '14/12/2026', versiones: ['docs-2026-12-14'], cambio: 'Documentos: en la factura de Buzaram de una carga de harina (Peanut flour en la planilla) se controla que la factura diga "Peanut oil cake" y no "flour"', control: 'Documentos → No coinciden: una factura de harina que diga "flour" aparece con "Producto (pedimos Peanut oil cake…)"; tarjeta Documentos: versión docs-2026-12-14' },
   { fecha: '11/12/2026', versiones: ['docs-2026-12-11c'], cambio: 'Documentos: las toneladas de las facturas de Argen se leen bien aunque el lector de PDF pegue el año de la cosecha delante (la 1404 se leía 202625 tn en vez de 25). Solo afecta la comparación con el script (FC_PARALELO): en Cargas no se escriben toneladas', control: 'FC_PARALELO: la factura 1404 ya no figura con diferencia de toneladas; tarjeta Documentos: versión docs-2026-12-11c' },
   { fecha: '11/12/2026', versiones: ['docs-2026-12-11b'], cambio: 'Documentos: las facturas del proveedor de BUZARAM (Nutrin a "Buzaram Company S.A.") también se anotan solas en Cargas de Buzaram: Invoice Proveedor (últimos 4 dígitos) y Containers, por el lote y SOLO en celdas vacías. Cada factura va solo a la planilla de su negocio: si dice AXT/Lombard y la carga está en Buzaram (o al revés), o nombra a los dos, no se anota y queda para revisar. Las de Buzaram de los últimos 7 días se vuelven a pasar una vez', control: 'Documentos: una factura de Nutrin a Buzaram aparece "anotado" con su fila de Buzaram y en CARGAS de Buzaram se ve el número y el contenedor; tarjeta Documentos: versión docs-2026-12-11b' },
