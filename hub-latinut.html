@@ -1638,6 +1638,36 @@ body{background:radial-gradient(760px 420px at 86% -12%,rgba(var(--lg-a-rgb),.05
 @keyframes mcBarrido{0%,55%{transform:translateX(-130%);}100%{transform:translateX(130%);}}
 @keyframes mcSobre{0%,78%,100%{transform:none;}84%{transform:rotate(-12deg) scale(1.1);}90%{transform:rotate(10deg) scale(1.1);}96%{transform:rotate(-5deg);}}
 body.mc-hay:not(.sin-google) .mobile-toggle::after{content:'';position:absolute;top:-3px;right:-5px;width:10px;height:10px;border-radius:50%;background:#D97706;animation:authPunto 1.6s ease-in-out infinite;}
+.hoy-cab{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px;}
+.hoy-cab .hoy-fecha{color:var(--text3);font-weight:600;font-size:14px;}
+.hoy-res{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;}
+.hoy-res>div{background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-lg);padding:10px 14px;min-width:130px;}
+.hoy-res b{display:block;font-size:24px;line-height:1;font-variant-numeric:tabular-nums;}
+.hoy-res span{font-size:12px;color:var(--text3);}
+.hoy-res .r b{color:var(--danger);} .hoy-res .a b{color:var(--warn);} .hoy-res .v b{color:var(--ok);}
+.hoy-g{background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-lg);margin-bottom:10px;overflow:hidden;}
+.hoy-g.urg{border-left:4px solid var(--danger);} .hoy-g.hoy{border-left:4px solid var(--warn);} .hoy-g.semana{border-left:4px solid var(--border2);}
+.hoy-gc{display:flex;align-items:center;gap:10px;padding:11px 14px;cursor:pointer;user-select:none;flex-wrap:wrap;width:100%;background:none;border:none;font:inherit;color:inherit;text-align:left;}
+.hoy-gc .hi{font-size:17px;width:22px;text-align:center;}
+.hoy-gc .ht{font-weight:700;font-size:15px;}
+.hoy-gc .hn{background:var(--bg3);border-radius:99px;padding:0 8px;font-weight:700;font-size:12.5px;color:var(--text2);}
+.hoy-gc .hq{color:var(--text3);font-size:13px;flex:1;min-width:160px;}
+.hoy-gc .hv{color:var(--text3);transition:transform .15s;}
+.hoy-g.cerrado .hv{transform:rotate(-90deg);} .hoy-g.cerrado .hoy-cu{display:none;}
+.hoy-cu{border-top:1px solid var(--border);}
+.hoy-it{display:grid;grid-template-columns:22px 1fr auto;gap:10px;align-items:start;padding:9px 14px;border-bottom:1px solid var(--bg3);}
+.hoy-it.sin-check{grid-template-columns:1fr auto;}
+.hoy-it input{margin-top:3px;width:15px;height:15px;}
+.hoy-it .iq{font-weight:600;font-size:13.5px;} .hoy-it .ip{color:var(--text3);font-size:12.5px;margin-top:1px;}
+.hoy-it .ia{display:flex;gap:6px;align-items:center;}
+.hoy-it.off{opacity:.45;}
+.hoy-t{font-size:12px;font-weight:700;border-radius:6px;padding:2px 7px;white-space:nowrap;}
+.hoy-t.r{background:var(--danger-light);color:var(--danger);} .hoy-t.a{background:var(--warn-light);color:var(--warn);} .hoy-t.g{background:var(--bg3);color:var(--text3);}
+.hoy-pie{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:var(--bg);border-top:1px solid var(--border);}
+.hoy-pie .hnota{color:var(--text3);font-size:12.5px;flex:1;min-width:200px;}
+.hoy-hechos{background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-lg);padding:12px 14px;margin-top:16px;}
+.hoy-hechos .ht{font-weight:700;margin-bottom:6px;} .hoy-hechos div{color:var(--text3);font-size:13px;padding:2px 0;}
+.hoy-sec{font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px;}
 @media (prefers-reduced-motion:reduce){.nav-item.mc-hay,.nav-item.mc-hay .icon,.nav-item.mc-hay::after,body.mc-hay .mobile-toggle::after{animation:none;}.nav-item.mc-hay::after{display:none;}.nav-item.mc-hay{box-shadow:0 0 0 2px rgba(217,119,6,.8),0 0 14px 3px rgba(245,158,11,.45);}}
 .bottom-nav-item.active,.bottom-nav-item.active:hover{background:var(--accent-light);}
 .bottom-nav-item.active .bnav-label,.bottom-nav-item.active:hover .bnav-label{color:var(--accent);}
@@ -1750,7 +1780,11 @@ body.mc-hay:not(.sin-google) .mobile-toggle::after{content:'';position:absolute;
   <nav class="nav">
     <div class="nav-section">
       <div class="nav-label">Operaciones</div>
-      <div class="nav-item active" onclick="showView('alertas')">
+      <div class="nav-item active" id="nav-hoy" onclick="showView('hoy')">
+        <span class="icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></span> Para hacer hoy
+        <span class="nav-badge" id="badge-hoy" style="display:none"></span>
+      </div>
+      <div class="nav-item" onclick="showView('alertas')">
         <span class="icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></span> Alertas
         <span class="nav-badge" id="badge-alertas"></span>
       </div>
@@ -1981,17 +2015,17 @@ function setNegocio(n){
   cfFiltroForwarders = new Set();
   window._alertFilter = 'all';
   window._alertSubFilter = 'all';
-  currentView = 'alertas';
-  saveLastView('alertas');
+  currentView = 'hoy';
+  saveLastView('hoy');
   updateNegocioPill();
   // Update nav active state
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
-  const alertasNav = document.querySelector('.nav-item[onclick*="alertas"]');
-  if(alertasNav) alertasNav.classList.add('active');
-  updateBottomNav('alertas');
+  const hoyNav = document.querySelector('.nav-item[onclick*="\'hoy\'"]');
+  if(hoyNav) hoyNav.classList.add('active');
+  updateBottomNav('hoy');
   // Update topbar title
-  document.getElementById('view-title').textContent = 'Alertas';
-  setViewSub('alertas');
+  document.getElementById('view-title').textContent = 'Para hacer hoy';
+  setViewSub('hoy');
   // Show loading while fetching new negocio data
   document.getElementById('content').innerHTML = '<div class="spinner"><div class="spin"></div> Cargando ' + (n==='buzaram'?'Buzaram':'AXT Solutions') + '...</div>';
   return loadData();
@@ -2033,6 +2067,7 @@ function updateNegocioPill(){
   if(bnavCargasLabel) bnavCargasLabel.textContent = isBuz ? 'Buzaram' : 'Cargas';
   // Update view titles dynamically
   window._viewTitles = {
+    hoy:'Para hacer hoy',
     alertas:'Alertas',
     cargas: isBuz?'Cargas Buzaram':'Cargas AXT',
     nueva_carga: isBuz?'Nueva carga Buzaram':'Nueva carga',
@@ -2051,7 +2086,7 @@ function updateNegocioPill(){
   };
 }
 
-let allRows = [], allRowsAll = [], currentView = 'alertas', modalData = {}, currentLang = 'en';
+let allRows = [], allRowsAll = [], currentView = 'hoy', modalData = {}, currentLang = 'en';
 let contacts = []; // Cache de contactos del HUB sheet
 let logRows = []; // Cache del LOG del HUB sheet
 
@@ -3489,7 +3524,7 @@ async function loadData(){
     ]).then(() => { if(currentView === 'cargas' && !formularioAbierto()) renderCargas(); });
     cargarComentarios().then(() => { if(currentView === 'cargas' && cargasVista === 'tabla') comPintar(); notasRefrescar(); }).catch(e => console.warn('comentarios:', e));
     cargarDocumentos().then(() => { updateBadges(); docsPintarTabla(); if(currentView === 'documentos' && !formularioAbierto()) renderDocumentos();
-      if(currentView === 'alertas' && !formularioAbierto()) renderAlertas(); }).catch(e => console.warn('documentos:', e));
+      if((currentView === 'alertas' || currentView === 'hoy') && !formularioAbierto()) renderView(currentView); }).catch(e => console.warn('documentos:', e));
   }catch(e){hideProgress();setSheetStatus('err','Error de conexión');console.error(e);}
 }
 
@@ -6137,11 +6172,12 @@ function updateBadges(){
   if(bL){bL.textContent=libs||'';bL.style.display=libs?'':'none';}
   const bD=document.getElementById('badge-documentos');
   if(bD){const nd=docsCantidadPendiente();bD.textContent=nd||'';bD.style.display=nd?'':'none';}
+  hoyBadge();
 }
 
 // ─── VIEWS ───────────────────────────────────────────────────────────────────
 // Subtitulo de cada pantalla (debajo del titulo del encabezado).
-const _VIEW_SUBS = {automatizacion:'Qué hace n8n en cada etapa, si está corriendo y si lo que hizo está bien.', contactos:'La hoja CONTACTOS: a quién le llega cada mail y qué forwarders tienen sus datos cargados.', alertas:'Lo que necesita tu atención hoy, ordenado por urgencia.', cargas:'Todas las cargas del negocio: seguimiento, documentos y cobros.', nueva_carga:'Cargá una operación nueva a partir de su contrato.', mails:'Gestioná y organizá los mails de tus cargas de forma rápida y eficiente.', cobranza:'Cobros estimados, vencimientos y reclamos.', cashflow:'Cobros y pagos estimados, por fecha.', liberaciones:'Cargas que llegan pronto y esperan la liberación del TELEX.', documentos:'Lo que llegó por mail de cada carga (BL, facturas, certificados): qué falta y qué necesita que lo mires.', pagares:'Pagarés enviados, firmados y pendientes.', contratos:'Contratos abiertos y cerrados, con sus condiciones.', tarifario:'Tarifas de flete por puerto y naviera.', log:'Registro de lo que se hizo desde el hub.', config:'Conexiones, claves y preferencias.'};
+const _VIEW_SUBS = {hoy:'Lo que hay que hacer hoy, agrupado por acción. Cada botón arma los borradores de siempre, con su confirmación.',automatizacion:'Qué hace n8n en cada etapa, si está corriendo y si lo que hizo está bien.', contactos:'La hoja CONTACTOS: a quién le llega cada mail y qué forwarders tienen sus datos cargados.', alertas:'Lo que necesita tu atención hoy, ordenado por urgencia.', cargas:'Todas las cargas del negocio: seguimiento, documentos y cobros.', nueva_carga:'Cargá una operación nueva a partir de su contrato.', mails:'Gestioná y organizá los mails de tus cargas de forma rápida y eficiente.', cobranza:'Cobros estimados, vencimientos y reclamos.', cashflow:'Cobros y pagos estimados, por fecha.', liberaciones:'Cargas que llegan pronto y esperan la liberación del TELEX.', documentos:'Lo que llegó por mail de cada carga (BL, facturas, certificados): qué falta y qué necesita que lo mires.', pagares:'Pagarés enviados, firmados y pendientes.', contratos:'Contratos abiertos y cerrados, con sus condiciones.', tarifario:'Tarifas de flete por puerto y naviera.', log:'Registro de lo que se hizo desde el hub.', config:'Conexiones, claves y preferencias.'};
 function setViewSub(v){ const el = document.getElementById('view-sub'); if(el) el.textContent = _VIEW_SUBS[v] || ''; }
 function showView(view){
   if(view === 'nueva_carga' && currentView !== 'nueva_carga') cargasGuardadasSesion = [];
@@ -6150,7 +6186,7 @@ function showView(view){
   if(view !== 'cargas') _etaOrdenFijo = null;   // al salir de la tabla, la proxima vez vuelve ordenada por ETA
   currentView=view; _editCargaAbierta = false;
   document.querySelectorAll('.nav-item').forEach(el=>el.classList.remove('active'));
-  const titles=window._viewTitles||{alertas:'Alertas',cargas:'Cargas AXT',nueva_carga:'Nueva carga',mails:'Mails de carga',cobranza:'Cobranza',cashflow:'Calendario',liberaciones:'Liberaciones',documentos:'Documentos',pagares:'Pagarés',contratos:'Contratos abiertos',tarifario:'Tarifario de fletes',contactos:'Contactos',automatizacion:'Automatización',log:'Log de acciones',config:'Configuración'};
+  const titles=window._viewTitles||{hoy:'Para hacer hoy',alertas:'Alertas',cargas:'Cargas AXT',nueva_carga:'Nueva carga',mails:'Mails de carga',cobranza:'Cobranza',cashflow:'Calendario',liberaciones:'Liberaciones',documentos:'Documentos',pagares:'Pagarés',contratos:'Contratos abiertos',tarifario:'Tarifario de fletes',contactos:'Contactos',automatizacion:'Automatización',log:'Log de acciones',config:'Configuración'};
   document.getElementById('view-title').textContent=titles[view]||view;
   setViewSub(view);
   document.querySelectorAll('.nav-item').forEach(el=>{if(el.getAttribute('onclick')?.includes(`'${view}'`))el.classList.add('active');});
@@ -6159,7 +6195,7 @@ function showView(view){
   if(window.innerWidth<=768)closeSidebar();
 }
 function renderView(v){
-  ({alertas:renderAlertas,cargas:renderCargas,nueva_carga:renderNuevaCarga,mails:renderBandeja,cobranza:renderCobranza,cashflow:renderCashFlow,liberaciones:renderLiberaciones,documentos:renderDocumentos,pagares:renderPagares,contratos:renderContratos,tarifario:renderTarifario,contactos:renderContactos,automatizacion:renderAutomatizacion,log:renderLog,config:renderConfig}[v]||renderAlertas)();
+  ({hoy:renderHoy,alertas:renderAlertas,cargas:renderCargas,nueva_carga:renderNuevaCarga,mails:renderBandeja,cobranza:renderCobranza,cashflow:renderCashFlow,liberaciones:renderLiberaciones,documentos:renderDocumentos,pagares:renderPagares,contratos:renderContratos,tarifario:renderTarifario,contactos:renderContactos,automatizacion:renderAutomatizacion,log:renderLog,config:renderConfig}[v]||renderAlertas)();
   mostrarAvisoColumnas();
 }
 
@@ -6347,6 +6383,214 @@ function renderAlertas(){
     html+=`</div>`;
   }
   document.getElementById('content').innerHTML=html;
+}
+
+// ─── PARA HACER HOY ──────────────────────────────────────────────────────────
+// Pantalla de inicio (maqueta docs/maquetas/para-hacer-hoy.html, aprobada el 14/12/2026): lo que hay que hacer, agrupado por ACCIÓN.
+// No hay reglas nuevas: sale de las mismas alertas (getAlerts), de "FC para pedir", de los documentos faltantes, de las facturas que
+// no coinciden y del conteo de Mails de carga. Los botones llaman a las funciones de siempre (cada una con su confirmación o su ventana).
+// Solo el negocio abierto. "Mañana" esconde hasta mañana, solo en este navegador (no escribe en la planilla).
+// "Aprobar las de confianza alta" quedó afuera a propósito: primero se miran los números del panel Automatización.
+const HOY_DIAS_RECLAMO = 3;   // un reclamo de documentos de los últimos 3 días ya cuenta como hecho
+let _hoyOff = new Set();      // ítems destildados (solo en esta sesión)
+let _hoyAbiertos = new Set(); // grupos de "Esta semana" que se abrieron
+let _hoyCache = null, _hoyKey = '';
+function hoyHoyStr(d){ const x = d || new Date(); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); }
+function hoyPospuestos(){
+  let m = {}; try{ m = JSON.parse(localStorage.getItem('hub_hoy_manana') || '{}') || {}; }catch(e){ m = {}; }
+  const hoy = hoyHoyStr(), vivos = {};
+  Object.keys(m).forEach(k => { if(m[k] > hoy) vivos[k] = m[k]; });   // se guarda la fecha en que vuelve a aparecer
+  return vivos;
+}
+function hoyIdxDeHoja(sr){ const r = allRowsAll.find(x => x._sheetRow === sr); return r ? idxDeFila(r) : -1; }
+function hoyDiasTxt(d){ return d === null || d === undefined ? '' : d < 0 ? 'hace ' + Math.abs(d) + ' d' : d === 0 ? 'hoy' : d === 1 ? 'mañana' : d + ' días'; }
+function hoyFecha(v){ const d = parseDate(v); return d ? String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') : '—'; }
+
+function hoyGrupos(){
+  const alerts = getAlerts();
+  const pend = (typeof _mc !== 'undefined' && _mc) ? (_mc.pendientes || 0) : 0;
+  const pos = hoyPospuestos();
+  const key = _alertsKey + '|' + pend + '|' + JSON.stringify(pos);
+  if(_hoyCache && _hoyKey === key) return _hoyCache;
+  const esc = escaparHtml, v = (r, c) => String((r || {})[c] || '').trim();
+  const neg = negocioActivo === 'buzaram' ? 'buzaram' : 'axt';
+  const deTipo = (...ts) => alerts.filter(a => ts.indexOf(a.subtype) >= 0 && a.rowIdx !== undefined);
+  const itemDeFila = (a, extraP) => { const r = filaPorIdx(a.rowIdx) || {};
+    return { key: a.subtype + ':' + r._sheetRow, hojas: [r._sheetRow], idx: a.rowIdx, row: r,
+      q: esc([v(r, COL.CUSTOMER) || '—', v(r, COL.LOTS) || v(r, COL.BL), v(r, COL.VESSEL) ? v(r, COL.VESSEL) + (v(r, COL.PORT) ? ' → ' + v(r, COL.PORT) : '') : v(r, COL.PORT)].filter(Boolean).join(' · ')),
+      p: esc(extraP(r)), t: hoyDiasTxt(a.dETA), tc: a.dETA !== null && a.dETA <= 7 ? 'r' : a.dETA !== null && a.dETA <= 14 ? 'a' : 'g' }; };
+  const fwdP = r => [forwarderDeFila(r) || 'sin forwarder', 'ETA ' + hoyFecha(r[COL.ETA])].join(' · ');
+  const G = [];
+  const add = g => { g.items = (g.items || []).filter(it => !pos[neg + '|' + g.id + '|' + it.key]); if(g.items.length || (g.sinItems && !pos[neg + '|' + g.id + '|*'])) G.push(g); };
+  const liberar = items => solicitarLiberacionBulkViaAppScript(items.map(it => hoyIdxDeHoja(it.hojas[0])).filter(i => i >= 0));
+
+  // ── Urgente ──
+  add({ id: 'libera', nivel: 'urg', ico: '🚢', tit: 'Pedir liberación', unidad: 'carga', que: 'ETA en 7 días o menos (o ya pasó) y el TELEX vacío',
+    items: deTipo('liberacion_urgente', 'eta_vencido').map(a => itemDeFila(a, fwdP)),
+    nota: 'Sale un borrador por forwarder, con los contactos de CONTACTOS.',
+    acciones: [{ label: n => 'Pedir la liberación (' + n + ')', fn: liberar }] });
+  const cobros = deTipo('cobro_urgente').map(a => { const r = filaPorIdx(a.rowIdx) || {}, d = daysFrom(r[getCobroCol()]);
+    return { key: 'cobro:' + r._sheetRow, hojas: [r._sheetRow], idx: a.rowIdx, row: r, cliente: v(r, COL.CUSTOMER),
+      q: esc([v(r, COL.CUSTOMER) || '—', v(r, COL.INVOICE_CLIENTE) ? 'FC ' + v(r, COL.INVOICE_CLIENTE) : '', v(r, COL.BL)].filter(Boolean).join(' · ')),
+      p: esc('Fecha de cobro ' + hoyFecha(r[getCobroCol()]) + (a.recInfo ? ' · reclamado ' + a.recInfo.count + ' vez' + (a.recInfo.count > 1 ? 'es' : '') : ' · sin reclamar')),
+      t: d === null ? '' : d < 0 ? 'vencido ' + Math.abs(d) + ' d' : d === 0 ? 'vence hoy' : 'en ' + d + ' d', tc: d !== null && d <= 0 ? 'r' : 'a' }; });
+  const clientesCobro = [...new Set(cobros.map(it => it.cliente))];
+  add({ id: 'cobro', nivel: 'urg', ico: '💵', tit: 'Reclamar cobro', unidad: 'factura', que: 'vencido o vence en 5 días', items: cobros,
+    nota: 'Un mail por cliente con todas sus facturas (el reclamo de Cobranza). Se abre la ventana del mail para revisarlo.',
+    acciones: clientesCobro.map(c => ({ label: n => 'Reclamar a ' + (c || 'sin cliente'), filtro: it => it.cliente === c,
+      fn: items => reclamarCobranzaBulk(items.map(it => hoyIdxDeHoja(it.hojas[0])).filter(i => i >= 0)) })) });
+
+  // ── Para hoy ──
+  if(pend) add({ id: 'mails', nivel: 'hoy', ico: '✉', tit: 'Cargas nuevas de los mails', unidad: 'mail', cuenta: pend, que: 'llegaron y nadie las procesó todavía', sinItems: true, items: [],
+    nota: 'Se revisan y se guardan en Mails de carga.', acciones: [{ label: () => 'Abrir Mails de carga', sinSel: true, fn: () => showView('mails') }] });
+  const fcl = (typeof fcListasParaPedir === 'function') ? fcListasParaPedir() : [];
+  add({ id: 'fc_lista', nivel: 'hoy', ico: '📄', tit: 'Pedir FC y avisar al cliente', unidad: 'embarque', que: 'ya están ' + FC_ADJ_TIPOS[neg].map(fcAdjNombreTipo).join(' y ') + ' en Documentos',
+    items: fcl.map(g => { const r0 = g.filas[0], lotes = g.filas.map(r => v(r, COL.LOTS)).filter(Boolean), eta = parseDate(r0[COL.ETA]);
+      const d = eta ? Math.round((eta - new Date()) / 864e5) : null;
+      return { key: 'fc:' + g.filas.map(r => r._sheetRow).join('-'), hojas: g.filas.map(r => r._sheetRow), row: r0,
+        q: esc([v(r0, COL.CUSTOMER) || '—', v(r0, COL.VESSEL), g.filas.length + ' carga' + (g.filas.length > 1 ? 's' : '') + (lotes.length ? ' (' + lotes.join(', ') + ')' : '')].filter(Boolean).join(' · ')),
+        p: esc((v(r0, COL.BL) ? 'BL ' + v(r0, COL.BL) + ' · ' : '') + 'ETA ' + hoyFecha(r0[COL.ETA])), t: hoyDiasTxt(d), tc: d !== null && d <= 7 ? 'r' : 'a' }; }),
+    nota: 'Una solicitud por embarque (con los adjuntos) y después el aviso al cliente. Cada borrador pide su confirmación.',
+    acciones: [{ label: n => 'Armar ' + n + ' solicitud' + (n > 1 ? 'es' : '') + ' y avisos', fn: async items => {
+      for(const it of items){ const idxs = it.hojas.map(hoyIdxDeHoja).filter(i => i >= 0); if(idxs.length) await pedirFCLista(idxs); } } }] });
+  add({ id: 'fc_atrasada', nivel: 'hoy', ico: '⏰', tit: 'Recordar la FC', unidad: 'carga', que: 'pedida hace ' + FC_DIAS_HABILES + '+ días hábiles y no llegó',
+    items: deTipo('fc_atrasada').map(a => { const it = itemDeFila(a, r => { const e = fcEstadoPedido(r) || {}; return 'Pedida hace ' + (e.habiles || '?') + ' días hábiles' + (e.quien ? ' por ' + e.quien : ''); });
+      const e = fcEstadoPedido(it.row) || {}; it.t = (e.habiles || '?') + ' d hábiles'; it.tc = 'a'; return it; }),
+    nota: 'Un borrador a quien recibe la Solicitud de FC, con todas las cargas.',
+    acciones: [{ label: n => 'Armar el recordatorio (' + n + ')', fn: items => recordarFC(items.map(it => hoyIdxDeHoja(it.hojas[0])).filter(i => i >= 0)) }] });
+  if(typeof _docsListo !== 'undefined' && _docsListo){
+    add({ id: 'no_coincide', nivel: 'hoy', ico: '❗', tit: 'Facturas que no coinciden', unidad: 'factura', que: 'n8n las controló contra la planilla y no se anotaron',
+      items: docsNoCoinciden().map(d => ({ key: 'nc:' + d.clave, clave: d.clave, sinCheck: true,
+        q: docTituloHtml(d), p: esc('fila ' + (d.filas || []).join(', ') + ' · lote ' + (d.lotes || '—')), t: 'no coincide', tc: 'r' })),
+      nota: 'Desde Documentos sale el borrador con la diferencia o "Ya lo resolví".', acciones: [{ label: () => 'Ver en Documentos', sinSel: true, fn: () => showView('documentos') }] });
+    const cargas = docsCargasListadas().map(r => ({ r, e: docsEstadoCarga(r) })).filter(x => !x.e.completa && docsAtrasada(x.r));
+    const grupos = docsFaltantesPorQuien(cargas).filter(g => g.tipo === 'exp' || g.tipo === 'fwd').map(g => {
+      const acc = g.tipo === 'fwd' ? 'pedido de BL' : 'reclamo de documentos';
+      const items = g.items.filter(it => { const u = docsUltimoReclamo(it.row, acc), d = u && parseDate(u.fecha); return !(d && (Date.now() - d.getTime()) / 864e5 < HOY_DIAS_RECLAMO); });
+      return Object.assign({}, g, { items });
+    }).filter(g => g.items.length);
+    const nomDoc = k => k === 'bl' ? 'BL' : (DOC_RECLAMO[k] || DOC_TIPOS[k] || k);
+    add({ id: 'docs', nivel: 'hoy', ico: '📑', tit: 'Reclamar documentos', unidad: 'empresa', que: 'zarparon hace más de ' + DOCS_DIAS_ATRASO + ' días y falta algo',
+      items: grupos.map(g => { const cuenta = {}; g.items.forEach(it => it.docs.forEach(k => { cuenta[k] = (cuenta[k] || 0) + 1; }));
+        const max = Math.max.apply(null, g.items.map(it => docsDiasDesdeETD(it.row) || 0));
+        return { key: 'docs:' + g.clave, grupo: g, q: esc(g.nombre + ' · ' + g.items.length + ' carga' + (g.items.length > 1 ? 's' : '')) + ' <span style="color:var(--text3);font-weight:400;">(' + (g.tipo === 'fwd' ? 'forwarder' : 'exportador') + ')</span>',
+          p: esc('Falta: ' + Object.keys(cuenta).map(k => nomDoc(k) + (cuenta[k] > 1 ? ' (' + cuenta[k] + ')' : '')).join(', ')), t: 'zarpó hace ' + max + ' d', tc: 'r' }; }),
+      nota: 'Un mail por empresa con todas sus cargas, como "Reclamar las N en un mail" de Documentos.',
+      acciones: [{ label: n => 'Armar ' + n + ' reclamo' + (n > 1 ? 's' : ''), fn: async items => {
+        window._docsGrupos = items.map(it => it.grupo);
+        for(let i = 0; i < items.length; i++) await docsReclamarGrupo(i);
+      } }] });
+  }
+
+  // ── Esta semana ──
+  add({ id: 'pagares', nivel: 'semana', ico: '🖊', tit: 'Pagarés', unidad: 'carga', que: 'sin enviar (ETA en 30 días) o enviados sin firma (ETA en 21 días)',
+    items: deTipo('pagare_firma', 'pagare_envio').map(a => { const it = itemDeFila(a, r => (a.subtype === 'pagare_firma' ? 'Enviado, sin firma' : 'Sin enviar') + ' · ETA ' + hoyFecha(r[COL.ETA]));
+      it.sinCheck = true; it.accion = { label: '✉ Pedir', onclick: 'openMailModal(' + a.rowIdx + ',\'solicitar_pagare\')' }; return it; }),
+    nota: 'El pagaré se genera desde la pantalla Pagarés.', acciones: [{ label: () => 'Abrir Pagarés', sinSel: true, fn: () => showView('pagares') }] });
+  const tm = alerts.find(a => a.subtype === 'tarifario_mail');
+  if(tm) add({ id: 'tarifas', nivel: 'semana', ico: '📊', tit: 'Tarifas nuevas', unidad: '', que: 'llegó el mail y todavía no está en el tarifario', sinItems: true, items: [],
+    nota: tm.meta, acciones: [{ label: () => 'Ver y cargar', sinSel: true, fn: () => { showView('tarifario'); tmAbrir(); } }] });
+  add({ id: 'libera_prox', nivel: 'semana', ico: '🚢', tit: 'Liberaciones a gestionar', unidad: 'carga', que: 'ETA en 8 a 14 días y el TELEX vacío',
+    items: deTipo('liberacion_prox').map(a => itemDeFila(a, fwdP)),
+    nota: 'Se puede pedir ya: sale un borrador por forwarder.', acciones: [{ label: n => 'Pedir la liberación (' + n + ')', fn: liberar }] });
+
+  _hoyCache = G; _hoyKey = key;
+  return G;
+}
+
+function hoyBadge(){
+  const b = document.getElementById('badge-hoy'), bm = document.getElementById('bnav-badge-hoy');
+  let n = 0;
+  try{ n = hoyGrupos().filter(g => g.nivel !== 'semana').length; }catch(e){ console.warn('Para hacer hoy:', e); }
+  if(b){ b.textContent = n || ''; b.style.display = n ? '' : 'none'; }
+  if(bm){ bm.textContent = n || ''; bm.style.display = n ? 'block' : 'none'; }
+}
+
+function hoyHechos(){
+  if(typeof logRows === 'undefined') return [];
+  const hoy = nowStr().fecha, fuente = getLogFuente();
+  return logRows.filter(f => String(f[0] || '').trim() === hoy && normalizarFuente(f[2]) === fuente)
+    .sort((a, b) => String(a[1] || '').localeCompare(String(b[1] || '')));
+}
+
+function renderHoy(){
+  const cont = document.getElementById('content');
+  if(!allRows.length && !_dataVersion){ cont.innerHTML = '<div class="spinner"><div class="spin"></div> Cargando…</div>'; return; }
+  const G = hoyGrupos(); window._hoyGrupos = G;
+  const esc = escaparHtml, nc = getNegocioConfig();
+  const n = k => G.filter(g => g.nivel === k).length;
+  const hechos = hoyHechos();
+  const fecha = new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
+  let h = '<div class="hoy-cab"><div class="hoy-fecha">' + esc(fecha.charAt(0).toUpperCase() + fecha.slice(1)) + ' · ' + esc(nc.label) + '</div></div>'
+    + '<div class="hoy-res"><div class="r"><b>' + n('urg') + '</b><span>urgentes</span></div><div class="a"><b>' + n('hoy') + '</b><span>para hoy</span></div>'
+    + '<div><b>' + n('semana') + '</b><span>esta semana</span></div><div class="v"><b>' + hechos.length + '</b><span>acciones hechas hoy (todo el equipo)</span></div></div>';
+  if(!G.length) h += '<div class="empty"><div class="empty-icon">✓</div>Nada pendiente para hoy en ' + esc(nc.label) + '.</div>';
+  const SEC = { urg: 'Urgente', hoy: 'Para hoy', semana: 'Esta semana' };
+  ['urg', 'hoy', 'semana'].forEach(nivel => {
+    const gs = G.map((g, gi) => ({ g, gi })).filter(x => x.g.nivel === nivel);
+    if(!gs.length) return;
+    h += '<div class="hoy-sec">' + SEC[nivel] + '</div>';
+    gs.forEach(({ g, gi }) => {
+      const cerrado = nivel === 'semana' && !_hoyAbiertos.has(g.id);
+      const cuenta = g.cuenta || g.items.length;
+      const sel = g.items.filter(it => !it.sinCheck && !_hoyOff.has(it.key));
+      h += '<div class="hoy-g ' + nivel + (cerrado ? ' cerrado' : '') + '" id="hoy-g-' + g.id + '">'
+        + '<button class="hoy-gc" onclick="hoyToggle(\'' + g.id + '\')" aria-expanded="' + !cerrado + '"><span class="hi">' + g.ico + '</span><span class="ht">' + esc(g.tit) + '</span>'
+        + (g.unidad ? '<span class="hn">' + cuenta + ' ' + g.unidad + (cuenta === 1 ? '' : 's') + '</span>' : '')
+        + '<span class="hq">' + esc(g.que) + '</span><span class="hv">▾</span></button><div class="hoy-cu">';
+      g.items.forEach(it => {
+        const off = !it.sinCheck && _hoyOff.has(it.key);
+        h += '<div class="hoy-it' + (it.sinCheck ? ' sin-check' : '') + (off ? ' off' : '') + '">'
+          + (it.sinCheck ? '' : '<input type="checkbox"' + (off ? '' : ' checked') + ' onchange="hoyMarcar(\'' + esc(it.key).replace(/'/g, '&#39;') + '\')" aria-label="Incluir">')
+          + '<div><div class="iq">' + it.q + '</div><div class="ip">' + it.p + '</div></div>'
+          + '<div class="ia">' + (it.t ? '<span class="hoy-t ' + (it.tc || 'g') + '">' + esc(it.t) + '</span>' : '')
+          + (it.accion ? '<button class="btn" onclick="' + it.accion.onclick + '">' + esc(it.accion.label) + '</button>' : '') + '</div></div>';
+      });
+      h += '<div class="hoy-pie"><span class="hnota">' + esc(g.nota || '') + '</span>';
+      (g.acciones || []).forEach((a, ai) => {
+        const items = sel.filter(a.filtro || (() => true));
+        const dis = !a.sinSel && !items.length;
+        h += '<button class="btn' + (ai === 0 || a.filtro ? ' primary' : '') + '"' + (dis ? ' disabled' : '') + ' onclick="hoyHacer(' + gi + ',' + ai + ')">' + esc(a.label(items.length)) + '</button>';
+      });
+      h += '<button class="btn" onclick="hoyManana(' + gi + ')" title="Lo saca de la lista hasta mañana (solo en este navegador)">Mañana</button></div></div></div>';
+    });
+  });
+  if(hechos.length){
+    h += '<div class="hoy-hechos"><div class="ht">✓ Hecho hoy (del LOG, todo el equipo)</div>'
+      + hechos.slice(-15).map(f => '<div>' + esc(String(f[1] || '')) + ' · ' + esc(String(f[9] || '').split('@')[0] || '—') + ' · ' + esc(String(f[7] || ''))
+        + (f[6] ? ' · ' + esc(String(f[6])) : '') + '</div>').join('')
+      + (hechos.length > 15 ? '<div>… y ' + (hechos.length - 15) + ' más en el Log</div>' : '') + '</div>';
+  }
+  cont.innerHTML = h;
+}
+function hoyToggle(id){
+  const el = document.getElementById('hoy-g-' + id); if(!el) return;
+  const cerrar = !el.classList.contains('cerrado');
+  el.classList.toggle('cerrado', cerrar);
+  if(cerrar) _hoyAbiertos.delete(id); else _hoyAbiertos.add(id);
+}
+function hoyMarcar(key){ if(_hoyOff.has(key)) _hoyOff.delete(key); else _hoyOff.add(key); renderHoy(); }
+async function hoyHacer(gi, ai){
+  const g = (window._hoyGrupos || [])[gi]; if(!g) return;
+  const a = (g.acciones || [])[ai]; if(!a) return;
+  const items = g.items.filter(it => !it.sinCheck && !_hoyOff.has(it.key)).filter(a.filtro || (() => true));
+  if(!a.sinSel && !items.length) return;
+  try{ await a.fn(items); }
+  catch(e){ console.error('Para hacer hoy:', e); alert('No se pudo completar: ' + e.message); }
+  _hoyCache = null;
+  if(currentView === 'hoy' && !formularioAbierto()) renderHoy();
+}
+function hoyManana(gi){
+  const g = (window._hoyGrupos || [])[gi]; if(!g) return;
+  const neg = negocioActivo === 'buzaram' ? 'buzaram' : 'axt';
+  const m = hoyPospuestos(), man = new Date(); man.setDate(man.getDate() + 1);
+  const vuelve = hoyHoyStr(man);
+  const items = g.items.filter(it => it.sinCheck || !_hoyOff.has(it.key));
+  if(g.sinItems) m[neg + '|' + g.id + '|*'] = vuelve;
+  items.forEach(it => { m[neg + '|' + g.id + '|' + it.key] = vuelve; });
+  try{ localStorage.setItem('hub_hoy_manana', JSON.stringify(m)); }catch(e){}
+  _hoyCache = null; hoyBadge(); renderHoy();
+  showToast('«' + g.tit + '» vuelve a aparecer mañana' + (items.length && items.length < g.items.length ? ' (las ' + items.length + ' tildadas)' : ''), 'info');
 }
 
 let cargasShowAll = false;
@@ -12073,7 +12317,7 @@ async function tmRevisarPendiente(){
   tmBadge();
   if((pend ? pend.id : '') !== antes){
     _dataVersion++; updateBadges();
-    if(currentView === 'alertas' || currentView === 'tarifario') renderView(currentView);
+    if(currentView === 'alertas' || currentView === 'tarifario' || currentView === 'hoy') renderView(currentView);
   }
   return pend;
 }
@@ -17742,6 +17986,8 @@ function mcBadge(){
   const nav = document.getElementById('nav-mails');
   if(nav && nav.classList){ nav.classList.toggle('mc-hay', n > 0); nav.title = n ? n + ' carga' + (n === 1 ? '' : 's') + ' detectada' + (n === 1 ? '' : 's') + ' en los mails, para revisar' : ''; }
   if(document.body && document.body.classList) document.body.classList.toggle('mc-hay', n > 0);
+  if(typeof hoyBadge === 'function') hoyBadge();
+  if(currentView === 'hoy' && typeof renderHoy === 'function' && !formularioAbierto()) renderHoy();
 }
 
 // ── Lotes que manda Calidad para cargas ya cargadas ──
@@ -19001,7 +19247,7 @@ function updateBottomNavBadges(alertsPrecalc){
 
 // Remember last view
 function saveLastView(view){ try{localStorage.setItem('hub_last_view',view);}catch(e){} }
-function getLastView(){ try{return localStorage.getItem('hub_last_view')||'alertas';}catch(e){return 'alertas';} }
+function getLastView(){ try{return localStorage.getItem('hub_last_view')||'hoy';}catch(e){return 'hoy';} }
 
 // Pull to refresh
 let ptrStartY = 0;
@@ -21950,9 +22196,8 @@ window.onload=async()=>{
   if(!accessToken && document.body.classList) document.body.classList.add('sin-google');
   updateNegocioPill();
   // Restore last view
-  const lastView = getLastView();
-  updateBottomNav(lastView);
-  if(lastView !== 'alertas') showView(lastView);
+  // Al abrir el hub se arranca en "Para hacer hoy" (pedido del usuario, 14/12/2026)
+  showView('hoy');
   if(cfg.sheetId&&cfg.apiKey) loadData();
   else{showConfigPrompt();setSheetStatus('err','Sin configurar');}
   if(cfg.clientId) initGoogleAuth();
@@ -22001,10 +22246,10 @@ window.onload=async()=>{
 <!-- BOTTOM NAV -->
 <nav class="bottom-nav" id="bottom-nav">
   <div class="bottom-nav-items">
-    <div class="bottom-nav-item" id="bnav-alertas" onclick="showView('alertas')">
-      <span class="bnav-icon">⚡</span>
-      <span class="bnav-label">Alertas</span>
-      <span class="bottom-nav-badge" id="bnav-badge-alertas" style="display:none"></span>
+    <div class="bottom-nav-item" id="bnav-hoy" onclick="showView('hoy')">
+      <span class="bnav-icon">☀</span>
+      <span class="bnav-label">Hoy</span>
+      <span class="bottom-nav-badge" id="bnav-badge-hoy" style="display:none"></span>
     </div>
     <div class="bottom-nav-item" id="bnav-cargas" onclick="showView('cargas')">
       <span class="bnav-icon">📦</span>
