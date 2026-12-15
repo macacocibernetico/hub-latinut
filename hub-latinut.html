@@ -9992,6 +9992,7 @@ function armarLiberacion(filas){
   const nc = getNegocioConfig();
   const t = (row, c) => (row[c]||'').toString().trim();
   const det = filas.map(r => ({
+    cliente: t(r, COL.CUSTOMER),   // pedido del usuario (15/12/2026): el cliente de cada carga, primera columna
     containers: t(r, COL.CONTAINERS), booking: t(r, COL.BOOKING), bl: t(r, COL.BL),
     shipping: t(r, COL.SHIPPING), vessel: t(r, COL.VESSEL),
     consol: t(r, COL.CONSOLIDACION) ? fmtDate(r[COL.CONSOLIDACION]) : '',
@@ -10007,13 +10008,14 @@ function armarLiberacion(filas){
                  (etas.length > 1 ? 'ETAs ' : 'ETA ') + etaTxt + ' - ' + puertoTxt;
 
   const naranja = '#F7941D', gris = '#F9F9F9';
-  const heads = ['Containers','Booking','BL','Shipping Line','Vessel','Consolidación','ETD','ETA','Port'];
+  const heads = ['Cliente','Containers','Booking','BL','Shipping Line','Vessel','Consolidación','ETD','ETA','Port'];
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   let tabla = '<table border="1" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px;"><thead><tr>';
   heads.forEach(h => { tabla += '<th style="background-color:' + naranja + ';color:#FFFFFF;font-weight:bold;text-align:left;padding:8px 10px;border:1px solid #d97c0a;">' + h + '</th>'; });
   tabla += '</tr></thead><tbody>';
   det.forEach((f, i) => {
     const td = 'padding:7px 10px;border:1px solid #cccccc;color:#000000;background-color:' + (i % 2 === 0 ? '#FFFFFF' : gris) + ';';
-    tabla += '<tr><td style="' + td + '">' + f.containers + '</td><td style="' + td + '">' + f.booking
+    tabla += '<tr><td style="' + td + '">' + esc(f.cliente) + '</td><td style="' + td + '">' + f.containers + '</td><td style="' + td + '">' + f.booking
           + '</td><td style="' + td + '">' + f.bl + '</td><td style="' + td + '">' + f.shipping
           + '</td><td style="' + td + '">' + f.vessel + '</td><td style="' + td + '">' + f.consol
           + '</td><td style="' + td + '">' + f.etd + '</td><td style="' + td + 'font-weight:bold;">' + f.eta
@@ -10102,6 +10104,7 @@ function lbmCajaHtml(){
 // deshacer o cambiar. La lista sale del LOG: las filas que n8n anota con usuario "n8n" y, en la columna K, un JSON
 // { id, regla, negocio, fila, bl, antes, nuevo, hilo, msg }. Solo se muestran las del negocio abierto (Fuente del LOG y negocio del JSON):
 // nunca se mezclan AXT y Buzaram. "Visto" es por persona (este navegador).
+// También lo que n8n anota solo en Cargas desde los documentos (regla "docs": BL, facturas, contenedores; solo Deshacer, deja la celda vacía).
 // Deshacer / Cambiar: relee la fila, escribe el TELEX (con confirmación), lo anota en el LOG (K = { deshace: id }) y, si se tilda,
 // en la pestaña AUTOMATICO_EXCEPCIONES de la planilla del hub: n8n la lee y no vuelve a hacerlo en esa carga (en liberaciones,
 // solo para ese mail: si llega otro, sí).
@@ -10113,8 +10116,20 @@ const AUTO_TELEX = ['', 'Solicitado, falta ok', 'recibir', 'SI', 'BL Original'];
 const AUTO_REGLAS = {
   cadbank: { ic: '🏦', tit: 'BL Original en el TELEX', noRepetir: 'Que n8n no vuelva a poner BL Original en esta carga' },
   lib_si: { ic: '✅', tit: 'Liberación recibida: SI', noRepetir: 'Que n8n no vuelva a marcar SI en esta carga por este mail (si llega otro mail de liberación, sí)' },
-  lib_ok: { ic: '👍', tit: 'OK de la contraparte: a recibir', noRepetir: 'Que n8n no vuelva a poner "recibir" en esta carga por este OK' }
+  lib_ok: { ic: '👍', tit: 'OK de la contraparte: a recibir', noRepetir: 'Que n8n no vuelva a poner "recibir" en esta carga por este OK' },
+  // Lo que n8n anota solo en Cargas desde los documentos de los mails (BL, facturas, contenedores): una celda que estaba vacía
+  docs: { ic: '📄', tit: '', noRepetir: '' }
 };
+const AUTO_DOCS_TIT = { 'BL': 'BL anotado en Cargas', 'Invoice Proveedor': 'Factura del proveedor anotada', 'Containers': 'Contenedores anotados',
+  'Invoice Cliente': 'FC anotada (Invoice Cliente)', 'Invoice Serv': 'FC de servicios anotada (Invoice Serv)' };
+function autoTitulo(e){ return e.regla === 'docs' ? (AUTO_DOCS_TIT[e.columna] || e.columna + ' anotado en Cargas') : AUTO_REGLAS[e.regla].tit; }
+function autoNoRepetir(e){ return e.regla === 'docs' ? 'Que n8n no vuelva a anotar ' + e.columna + ' en esta carga' : AUTO_REGLAS[e.regla].noRepetir; }
+// Columna de Cargas de cada aviso (por nombre, como todo el hub)
+function autoColIdx(columna){
+  const c = { 'TELEX': COL.TELEX, 'BL': COL.BL, 'Invoice Cliente': COL.INVOICE_CLIENTE, 'Invoice Serv': COL.INVOICE_FC_SERV, 'Invoice Proveedor': COL.INVOICE_PROVEEDOR, 'Containers': COL.CONTAINERS }[columna];
+  return c === undefined ? -1 : c;
+}
+const autoVacio = t => /^not found$/i.test(String(t || '').trim()) ? '' : String(t || '');   // "Not found" lo dejaban fórmulas viejas: es vacío
 var _auto = { abierto: false, filtro: 'sinver', menu: '', hojaLista: false };
 function autoVistos(){ try{ return new Set(JSON.parse(localStorage.getItem(AUTO_VISTOS) || '[]')); }catch(e){ return new Set(); } }
 function autoGuardarVistos(s){ try{ localStorage.setItem(AUTO_VISTOS, JSON.stringify([...s].slice(-600))); }catch(e){} }
@@ -10134,7 +10149,7 @@ function autoEventos(){
     const d = autoFechaLog(f[0]);
     if(d && d < desde) return;
     ev.push({ id: String(k.id), regla: k.regla, fila: Number(k.fila) || 0, bl: String(k.bl == null ? (f[5] || '') : k.bl), antes: String(k.antes == null ? '' : k.antes),
-      nuevo: String(k.nuevo || ''), hilo: String(k.hilo || ''), msg: String(k.msg || ''), fecha: String(f[0] || ''), hora: String(f[1] || ''),
+      nuevo: String(k.nuevo || ''), columna: String(k.columna || 'TELEX'), hilo: String(k.hilo || ''), msg: String(k.msg || ''), fecha: String(f[0] || ''), hora: String(f[1] || ''),
       cliente: String(f[6] || ''), fc: String(f[3] || ''), porque: String(f[8] || '') });
   });
   ev.forEach(e => { e.despues = despues.get(e.id) || null; });
@@ -10192,26 +10207,26 @@ function autoDiaTxt(f){
 }
 function autoItemHtml(e, vistos){
   const esc = escaparHtml, R = AUTO_REGLAS[e.regla], r = autoFila(e), id = esc(e.id);
-  const v = t => '<span class="auto-v' + (t === 'SI' ? ' si' : '') + '">' + (t ? esc(t) : 'vacío') + '</span>';
-  const ahora = r ? String(r[COL.TELEX] || '').trim() : null;
-  const porque = e.regla === 'cadbank' ? (/^contrato/i.test(e.porque) ? 'Por el ' : 'Porque ') + e.porque : 'Por el ' + e.porque;
+  const v = t => { t = autoVacio(t); return '<span class="auto-v' + (t === 'SI' ? ' si' : '') + '">' + (t ? esc(t) : 'vacío') + '</span>'; };
+  const ci = autoColIdx(e.columna), ahora = r && ci >= 0 ? String(r[ci] || '').trim() : null;
+  const porque = e.regla === 'docs' ? 'Sale de: ' + e.porque : e.regla === 'cadbank' ? (/^contrato/i.test(e.porque) ? 'Por el ' : 'Porque ') + e.porque : 'Por el ' + e.porque;
   const nuevo = !e.despues && !vistos.has(e.id);
   let h = '<div class="auto-it' + (nuevo ? ' nuevo' : '') + (e.despues ? ' hecho' : '') + '"><div class="auto-ic" aria-hidden="true">' + R.ic + '</div><div class="auto-cu">'
-    + '<div class="auto-q"><span>' + esc(R.tit) + '</span><span class="auto-h">' + esc(e.hora) + '</span></div>'
+    + '<div class="auto-q"><span>' + esc(autoTitulo(e)) + '</span><span class="auto-h">' + esc(e.hora) + '</span></div>'
     + '<div class="auto-d">Fila ' + e.fila + ' · BL ' + esc(e.bl || '—') + (e.cliente ? ' · ' + esc(e.cliente) : '') + (e.fc ? ' · FC ' + esc(e.fc) : '') + '</div>'
-    + '<div class="auto-cambio">TELEX ' + v(e.antes) + ' → ' + v(e.nuevo) + '</div>'
+    + '<div class="auto-cambio">' + esc(e.columna) + ' ' + v(e.antes) + ' → ' + v(e.nuevo) + '</div>'
     + (e.porque ? '<div class="auto-d">' + esc(porque) + '</div>' : '');
   if(e.despues){
     const quien = esc(String(e.despues.usuario || '').split('@')[0] || 'alguien');
     h += '<div class="auto-des">' + (e.despues.deshizo ? 'Deshecho' : 'Cambiado a ' + v(e.despues.valor)) + ' por ' + quien + (e.despues.motivo ? ' · ' + esc(e.despues.motivo) : '') + '</div>';
   } else if(r && ahora !== e.nuevo.trim()){
-    h += '<div class="auto-des">Después alguien lo cambió: ahora el TELEX dice ' + v(ahora) + '</div>';
+    h += '<div class="auto-des">Después alguien lo cambió: ahora ' + esc(e.columna) + ' dice ' + v(ahora) + '</div>';
   }
   const btns = [];
   if(e.hilo) btns.push('<button class="btn" onclick="autoVerMail(\'' + id + '\')">Ver mail</button>');
   if(r) btns.push('<button class="btn" onclick="autoVerCarga(\'' + id + '\')">Ver carga</button>');
   if(!e.despues && r && ahora === e.nuevo.trim()){
-    btns.push('<button class="btn" aria-expanded="' + (_auto.menu === e.id) + '" onclick="autoMenu(\'' + id + '\')">Cambiar ▾</button>');
+    if(e.columna === 'TELEX') btns.push('<button class="btn" aria-expanded="' + (_auto.menu === e.id) + '" onclick="autoMenu(\'' + id + '\')">Cambiar ▾</button>');
     btns.push('<button class="btn auto-dg" onclick="autoDeshacer(\'' + id + '\')">Deshacer</button>');
   }
   if(!r && !e.despues) h += '<div class="auto-d">No encuentro la carga en la fila ' + e.fila + ' (puede que se haya movido).</div>';
@@ -10270,21 +10285,22 @@ async function autoCambiar(id, idx){
   const e = autoBuscar(id);
   if(!e) return;
   _auto.menu = '';
-  const deshacer = idx < 0, valor = deshacer ? e.antes : AUTO_TELEX[idx];
-  if(valor === undefined) return;
+  const deshacer = idx < 0, valor = deshacer ? autoVacio(e.antes) : AUTO_TELEX[idx], ci = autoColIdx(e.columna);
+  if(valor === undefined || (!deshacer && e.columna !== 'TELEX')) return;
+  if(ci < 0){ alert('No encuentro la columna ' + e.columna + ' en la planilla. Cambiala a mano en la tabla.'); return; }
   if(!accessToken){ alert('Conectate con Google primero para escribir en la planilla.'); return; }
   const r = autoFila(e);
   if(!r){ alert('No encuentro la carga de la fila ' + e.fila + ' (BL ' + (e.bl || '—') + '): puede que se haya movido. Cambiala a mano en la tabla.'); return; }
   const esc = escaparHtml, v = t => '<b>' + (t ? esc(t) : 'vacío') + '</b>';
   const detalle = '<div>Fila ' + e.fila + ' · BL ' + esc(e.bl || '—') + (e.cliente ? ' · ' + esc(e.cliente) : '') + '</div>'
-    + '<div style="margin:6px 0 8px;">TELEX ' + v(e.nuevo) + ' → ' + v(valor) + '</div>'
-    + '<label class="auto-chk"><input type="checkbox" id="auto-no-repetir" checked> ' + esc(AUTO_REGLAS[e.regla].noRepetir) + '</label>'
+    + '<div style="margin:6px 0 8px;">' + esc(e.columna) + ' ' + v(e.nuevo) + ' → ' + v(valor) + '</div>'
+    + '<label class="auto-chk"><input type="checkbox" id="auto-no-repetir" checked> ' + esc(autoNoRepetir(e)) + '</label>'
     + '<label class="auto-mot">Motivo (opcional, queda en el LOG)<input type="text" id="auto-motivo" maxlength="200" autocomplete="off"></label>'
     + '<div class="auto-nota">Que n8n no lo repita queda anotado en la pestaña ' + AUTO_HOJA + ' de la planilla del hub (se crea la primera vez).</div>';
   const chk0 = document.getElementById('auto-no-repetir'); if(chk0) chk0.checked = true;
   const mot0 = document.getElementById('auto-motivo'); if(mot0) mot0.value = '';
   const ok = await showConfirm(deshacer ? 'Deshacer lo que hizo n8n' : 'Cambiar lo que hizo n8n',
-    deshacer ? 'El TELEX de esta carga vuelve a como estaba antes de que lo cambiara n8n.' : 'El TELEX de esta carga queda con el valor que elegiste.',
+    deshacer ? (e.columna === 'TELEX' ? 'El TELEX de esta carga vuelve a como estaba antes de que lo cambiara n8n.' : 'La celda ' + e.columna + ' de esta carga vuelve a quedar ' + (valor ? 'como estaba' : 'vacía') + '.') : 'El TELEX de esta carga queda con el valor que elegiste.',
     { icono: '↩️', okLabel: deshacer ? 'Deshacer' : 'Cambiar', detalle });
   const chk = document.getElementById('auto-no-repetir'), mot = document.getElementById('auto-motivo');
   const noRepetir = !!(chk && chk.checked), motivo = mot ? String(mot.value || '').trim() : '';
@@ -10294,21 +10310,21 @@ async function autoCambiar(id, idx){
   catch(err){ alert(err.message); return; }
   const fv = (fresco[r._sheetRow] || {}).valores || [];
   if(lbmNorm(fv[COL.BL]) !== lbmNorm(r[COL.BL])){ alert('La fila ' + r._sheetRow + ' cambió en la planilla (ahora tiene otro BL). No toqué nada: sincronizá y fijate.'); return; }
-  const hoy = String(fv[COL.TELEX] == null ? '' : fv[COL.TELEX]).trim();
-  if(hoy !== e.nuevo.trim()){ alert('El TELEX de la fila ' + r._sheetRow + ' ya no dice "' + e.nuevo + '" (ahora dice "' + (hoy || 'vacío') + '"): alguien lo cambió. No toqué nada.'); return; }
-  const okW = await writeCell(idxDeFila(r), COL.TELEX, valor);
+  const hoy = String(fv[ci] == null ? '' : fv[ci]).trim();
+  if(hoy !== e.nuevo.trim()){ alert(e.columna + ' de la fila ' + r._sheetRow + ' ya no dice "' + e.nuevo + '" (ahora dice "' + (hoy || 'vacío') + '"): alguien lo cambió. No toqué nada.'); return; }
+  const okW = await writeCell(idxDeFila(r), ci, valor);
   if(!okW){ alert('No se pudo escribir en la planilla. No se cambió nada.'); return; }
-  r[COL.TELEX] = valor;
-  if(valor === 'SI') await pintarCeldas([r._sheetRow], COL.TELEX, COLOR_BLANCO);
+  r[ci] = valor;
+  if(valor === 'SI' && e.columna === 'TELEX') await pintarCeldas([r._sheetRow], COL.TELEX, COLOR_BLANCO);
   let excOk = true;
   if(noRepetir) excOk = await autoAgregarExcepcion(e, motivo);
   await appendLog({ fc: e.fc, fcServ: '', bl: e.bl, customer: e.cliente,
     accion: deshacer ? 'deshizo lo automático de n8n' : 'cambió lo automático de n8n',
-    detalle: 'TELEX "' + e.nuevo + '" -> "' + (valor || 'vacío') + '"' + (motivo ? ' · ' + motivo : '') + (noRepetir && excOk ? ' · n8n no lo repite' : ''),
+    detalle: e.columna + ' "' + e.nuevo + '" -> "' + (valor || 'vacío') + '"' + (motivo ? ' · ' + motivo : '') + (noRepetir && excOk ? ' · n8n no lo repite' : ''),
     extra: JSON.stringify({ deshace: e.id, valor, deshizo: deshacer, motivo }) });
   autoVisto(id);
   _dataVersion++;
-  showToast((deshacer ? '↩ Deshecho: ' : '✓ Cambiado: ') + 'TELEX de la fila ' + r._sheetRow + ' = ' + (valor || 'vacío'), 'ok');
+  showToast((deshacer ? '↩ Deshecho: ' : '✓ Cambiado: ') + e.columna + ' de la fila ' + r._sheetRow + ' = ' + (valor || 'vacío'), 'ok');
   if(noRepetir && !excOk) showToast('Ojo: no pude anotar que n8n no lo repita (pestaña ' + AUTO_HOJA + '). Puede volver a hacerlo en la próxima vuelta.', 'warn', 10000);
   await loadLog();
   autoBadge();
@@ -10335,7 +10351,7 @@ async function autoAsegurarHoja(){
 }
 async function autoAgregarExcepcion(e, motivo){
   if(!cfg.hubSheetId || !(await autoAsegurarHoja())) return false;
-  const fila = [nowStr().fecha, lbmNegocio(), e.bl, String(e.fila), e.regla, e.regla === 'cadbank' ? '' : (e.msg || ''), getMiEmail(), motivo || ''];
+  const fila = [nowStr().fecha, lbmNegocio(), e.bl, String(e.fila), e.regla, e.regla === 'cadbank' ? '' : e.regla === 'docs' ? e.columna : (e.msg || ''), getMiEmail(), motivo || ''];
   try{
     const r = await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + cfg.hubSheetId + '/values/' + encodeURIComponent(AUTO_HOJA + '!A:H') + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',
       { method: 'POST', headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' }, body: JSON.stringify({ values: [fila] }) });
@@ -19074,6 +19090,10 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
+  { fecha: '15/12/2026', versiones: ['docs-2026-12-15g'], cambio: 'Documentos: cuando llegan varias FC de AXT para la misma fila (una invoice por contenedor, como la pasta de maní de 15914 y 15915), se anotan juntas con coma. Antes se escribían una por una en la misma celda y quedaba solo la última. Si la celda ya tiene la de otro contenedor de esa fila, la nueva se suma (nunca más números que contenedores, y solo si la celda sigue diciendo lo mismo). Las que se pisaron el 15/12 se vuelven a pasar una vez y se completan solas', control: 'Invoice Cliente de las filas 949, 950, 952 y 954 de AXT con todas sus facturas separadas por coma; en la campanita, un aviso por celda' },
+  { fecha: '15/12/2026', versiones: ['docs-2026-12-15f'], cambio: 'Documentos: las FC de AXT o de Buzaram que no coinciden con lo pedido (packing, producto, lote, toneladas, precio...) ahora se avisan por mail, en el mismo aviso de los conflictos: a quienes tienen Sí en Aviso_n8n de CONTACTOS, un mail por negocio, cada factura una sola vez. Las que ya estaban registradas así antes no se avisan', control: 'Mail "n8n · Buzaram: 1 factura no coincide con lo pedido" con el control que falló, lo que pedimos y lo que dice la factura' },
+  { fecha: '15/12/2026', versiones: ['docs-2026-12-15e'], cambio: 'Documentos: las FC de Buzaram que dicen los lotes en plural ("LOTS: 14M-2175 14M-2190 14M-2192", "lots 100C-1069") quedaban "(sin lote)" y daban "no coincide": ahora se leen todos. El aviso de facturas que no coinciden decía "FC de AXT" y contaba las de los dos negocios: ahora dice cuántas de cada uno', control: 'Documentos: A4918, A4919 y A4894 sin el error de lote; Automatización: el aviso dice (AXT n · Buzaram n)' },
+  { fecha: '15/12/2026', versiones: ['docs-2026-12-15d'], cambio: 'Documentos: lo que anota solo en Cargas desde los documentos de los mails (BL, Invoice Proveedor, Containers, FC de AXT y de Buzaram) ahora también va al LOG, una línea por celda con lo que había antes (columna K). Antes solo quedaba en DOCUMENTOS. Lo que alguien deshace desde la campanita del hub no lo vuelve a escribir en esa carga (el documento queda para revisar con ese motivo)', control: 'Campanita de arriba: "Factura del proveedor anotada", "BL anotado en Cargas"..., con Deshacer; tarjeta Documentos: versión docs-2026-12-15d' },
   { fecha: '15/12/2026', versiones: ['docs-2026-12-15c'], cambio: 'Documentos: cada cambio que hace solo en el TELEX (BL Original de CAD BANK, "recibir" y SI de las liberaciones) se anota en el LOG con lo que había antes (columna K), para el panel de avisos del hub. Lee la pestaña AUTOMATICO_EXCEPCIONES del hub y no vuelve a hacer lo que alguien deshizo desde el panel (en liberaciones, solo para ese mail). El "recibir" ya no se pinta de naranja (como el hub)', control: 'Campanita de arriba: "Lo que hizo n8n solo", con Deshacer y Cambiar; tarjeta Documentos: versión docs-2026-12-15c' },
   { fecha: '15/12/2026', versiones: ['docs-2026-12-15b'], cambio: 'Documentos: pone solo "BL Original" en el TELEX de las cargas cuyo contrato (abierto o cerrado, de la planilla de su negocio) tiene Forma de pago CAD BANK y el TELEX vacío, y pasa a "BL Original" las que todavía dicen "CAD BANK". Antes lo hacía el hub y solo con alguien que lo tuviera abierto. Relee la fila antes de escribir y anota en el LOG (usuario n8n); lo que ya tiene otra cosa en el TELEX no se toca', control: 'LOG: "TELEX BL Original (CAD BANK) automático, n8n", una línea por carga con el contrato; tarjeta Documentos: versión docs-2026-12-15b y el aviso "BL Original puesto solo en el TELEX (CAD BANK)"; en Cargas, el botón "BL Original en TELEX" solo aparece si quedó alguna sin hacer' },
   { fecha: '15/12/2026', versiones: ['docs-2026-12-15'], cambio: 'Documentos: lee las respuestas al hilo de cada "Solicitud liberación" y marca solo el TELEX: el OK de la contraparte (Pedro en AXT; Newsan en Buzaram) pone "recibir" y la liberación del forwarder pone SI, solo en las cargas que nombra el mail (o todas si no nombra ninguna o dice "todas"). Relee la fila antes, pinta la celda y anota en el LOG (usuario n8n). Si dice que libera una parte sin decir cuáles, no escribe: queda para revisar', control: 'Liberaciones y Para hacer hoy: "Llegó por mail, para revisar" con lo dudoso; LOG: "liberacion recibida (automático, n8n)"; tarjeta Documentos: versión docs-2026-12-15 y el aviso "TELEX marcado solo por mail"' },
