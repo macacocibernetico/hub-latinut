@@ -1667,6 +1667,46 @@ body.mc-hay:not(.sin-google) .mobile-toggle::after{content:'';position:absolute;
 .hoy-pie .hnota{color:var(--text3);font-size:12.5px;flex:1;min-width:200px;}
 .hoy-hechos{background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-lg);padding:12px 14px;margin-top:16px;}
 .hoy-hechos .ht{font-weight:700;margin-bottom:6px;} .hoy-hechos div{color:var(--text3);font-size:13px;padding:2px 0;}
+.auto-btn{position:relative;}
+.topbar .auto-btn{width:44px;padding:0;justify-content:center;color:var(--lg-muted);}
+.auto-btn .ico{width:19px;height:19px;}
+.auto-badge{position:absolute;top:-6px;right:-7px;min-width:20px;height:20px;padding:0 5px;border-radius:99px;background:var(--danger);color:#fff;font-size:11.5px;font-weight:700;line-height:16px;text-align:center;border:2px solid #fff;}
+.auto-panel{position:fixed;top:78px;right:20px;width:440px;max-width:calc(100vw - 24px);max-height:calc(100vh - 100px);overflow:auto;background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-lg);z-index:120;}
+.auto-ph{padding:12px 14px 10px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--bg2);z-index:1;}
+.auto-pt{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;}
+.auto-t{font-weight:700;font-size:14.5px;} .auto-s{color:var(--text3);font-size:12.5px;margin-top:1px;}
+.auto-x{font-size:22px;line-height:1;color:var(--text3);width:32px;height:32px;border-radius:8px;} .auto-x:hover{background:var(--bg3);}
+.auto-filtros{display:flex;gap:6px;margin-top:9px;align-items:center;flex-wrap:wrap;}
+.auto-chip{font-size:12.5px;padding:4px 11px;border-radius:99px;border:1px solid var(--border);background:var(--bg2);color:var(--text2);}
+.auto-chip.on{background:var(--accent);border-color:var(--accent);color:#fff;}
+.auto-lnk{font-size:12.5px;color:var(--accent);margin-left:auto;text-decoration:underline;text-underline-offset:2px;}
+.auto-dia{font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.5px;padding:12px 14px 4px;}
+.auto-it{display:grid;grid-template-columns:24px 1fr;gap:9px;padding:10px 14px;border-top:1px solid var(--bg3);}
+.auto-it.nuevo{background:var(--accent-light);} .auto-it.rev{background:var(--warn-light);}
+.auto-it.hecho .auto-q span:first-child{color:var(--text3);text-decoration:line-through;}
+.auto-ic{font-size:16px;line-height:1.3;}
+.auto-q{display:flex;justify-content:space-between;gap:8px;font-weight:600;font-size:13.5px;} .auto-h{font-weight:400;color:var(--text3);font-size:12.5px;white-space:nowrap;}
+.auto-d{color:var(--text3);font-size:12.5px;margin-top:2px;line-height:1.4;} .auto-warn{color:var(--warn);}
+.auto-cambio{font-size:12.5px;margin-top:5px;color:var(--text2);}
+.auto-v{display:inline-block;padding:0 7px;border-radius:6px;background:var(--bg3);font-size:12px;font-weight:600;} .auto-v.si{background:var(--ok-light);color:var(--ok);}
+.auto-des{font-size:12.5px;color:var(--danger);font-weight:600;margin-top:4px;}
+.auto-btns{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;} .auto-btns .btn{padding:4px 10px;font-size:12.5px;}
+.auto-btns .auto-dg{color:var(--danger);}
+.auto-menu{margin-top:6px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg2);box-shadow:var(--shadow);padding:4px;max-width:280px;display:flex;flex-direction:column;}
+.auto-menu button{text-align:left;padding:6px 9px;border-radius:7px;font-size:13px;color:var(--text);} .auto-menu button:hover,.auto-menu button:focus-visible{background:var(--bg3);}
+.auto-menu button span{color:var(--text3);font-size:12px;}
+.auto-vacio{padding:26px 16px;color:var(--text3);text-align:center;line-height:1.5;}
+.auto-chk{display:flex;gap:8px;align-items:flex-start;margin:6px 0;line-height:1.4;cursor:pointer;} .auto-chk input{margin-top:3px;}
+.auto-mot{display:flex;flex-direction:column;gap:4px;margin:8px 0 4px;color:var(--text3);font-size:12.5px;}
+.auto-mot input{border:1px solid var(--border);border-radius:8px;padding:6px 8px;font:inherit;font-size:13px;color:var(--text);}
+.auto-nota{color:var(--text3);font-size:12px;margin-top:6px;}
+@media (max-width:700px){.auto-panel{top:64px;right:12px;left:12px;width:auto;}}
+.lbm-caja{background:var(--bg2);border:1px solid var(--border);border-left:3px solid var(--ok);border-radius:var(--radius-lg);margin:0 0 16px;}
+.lbm-tit{font-weight:700;font-size:14px;padding:10px 14px;border-bottom:1px solid var(--bg3);} .lbm-tit span{color:var(--text3);font-weight:400;font-size:12.5px;margin-left:6px;}
+.lbm-it{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:9px 14px;border-bottom:1px solid var(--bg3);} .lbm-it:last-child{border-bottom:none;}
+.lbm-it .iq{font-weight:600;font-size:13.5px;} .lbm-it .ip{color:var(--text3);font-size:12.5px;margin-top:1px;} .lbm-it .lbm-nota{color:var(--warn);}
+.lbm-it .ia{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;}
+@media (max-width:700px){.lbm-it{grid-template-columns:1fr;} .lbm-it .ia{justify-content:flex-start;}}
 .hoy-sec{font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px;}
 @media (prefers-reduced-motion:reduce){.nav-item.mc-hay,.nav-item.mc-hay .icon,.nav-item.mc-hay::after,body.mc-hay .mobile-toggle::after{animation:none;}.nav-item.mc-hay::after{display:none;}.nav-item.mc-hay{box-shadow:0 0 0 2px rgba(217,119,6,.8),0 0 14px 3px rgba(245,158,11,.45);}}
 .bottom-nav-item.active,.bottom-nav-item.active:hover{background:var(--accent-light);}
@@ -1879,10 +1919,12 @@ body.mc-hay:not(.sin-google) .mobile-toggle::after{content:'';position:absolute;
         </div>
         <div class="search-results hidden" id="search-results"></div>
       </div>
+      <button class="btn auto-btn" id="auto-btn" onclick="autoAbrir()" title="Lo que hizo n8n solo" aria-label="Lo que hizo n8n solo" aria-haspopup="dialog"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="auto-badge hidden" id="auto-badge"></span></button>
       <button class="btn ayuda-btn" id="ayuda-btn" onclick="abrirAyuda()" title="Atajos y cosas que se pueden hacer" aria-label="Ayuda: atajos y trucos">?</button>
       <button class="btn primary" id="sync-btn" onclick="sincronizarAMano()"><svg class="ico sync-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/></svg> <span id="sync-txt">Sincronizar</span></button>
     </div>
   </div>
+  <div class="auto-panel hidden" id="auto-panel" role="dialog" aria-label="Lo que hizo n8n solo"></div>
   <div class="content" id="content">
     <div class="spinner"><div class="spin"></div> Cargando datos...</div>
   </div>
@@ -2351,7 +2393,7 @@ function getContactsForEmpresa(empresa){
 async function loadLog(){
   if(!cfg.hubSheetId) return;
   try{
-    const range=encodeURIComponent('LOG!A:J');
+    const range=encodeURIComponent('LOG!A:K');   // K: datos de lo que hizo n8n solo (panel de avisos)
     let url, headers={};
     if(accessToken){
       url=`https://sheets.googleapis.com/v4/spreadsheets/${cfg.hubSheetId}/values/${range}`;
@@ -2366,6 +2408,7 @@ async function loadLog(){
     const data=await r.json();
     logRows=(data.values||[]).slice(1);
     construirIndiceLog();
+    try{ autoBadge(); }catch(e){}
     _dataVersion++;
     console.log(`Loaded ${logRows.length} log entries`);
   }catch(e){console.error('Error loading log',e);}
@@ -3514,6 +3557,7 @@ async function loadData(){
     _avisoColsCerrado = false;
     updateBadges();
     if(!window.__sinAutoGuardado && accessToken) mcRefrescarBadge().catch(() => {});
+    if(!window.__sinAutoGuardado && accessToken) lbmCargar(true).catch(e => console.warn('Liberaciones por mail:', e));
     if(!window.__sinAutoGuardado && accessToken) tmRevisarPendiente().catch(e => console.warn('Aviso de tarifas:', e));
     else tmBadge();
     // Con un formulario abierto (Nueva Carga o Editar Carga) no se redibuja: se borraria lo que estas escribiendo.
@@ -5681,7 +5725,9 @@ async function appendLog(data){
   const fuente=getLogFuente();
   // Columna J: quien lo hizo (mail del usuario conectado), para el historial de cambios recientes.
   const values=[[fecha, hora, fuente, data.fc||'', data.fcServ||'', data.bl||'', data.customer||'', data.accion||'', data.detalle||'', data.usuario||getMiEmail()]];
-  const range=encodeURIComponent(`LOG!A:J`);
+  // Columna K (opcional): datos para el panel de avisos de lo automático (ej. qué se deshizo)
+  if(data.extra) values[0].push(data.extra);
+  const range=encodeURIComponent(data.extra ? `LOG!A:K` : `LOG!A:J`);
   const url=`https://sheets.googleapis.com/v4/spreadsheets/${hubId}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
   await fetch(url,{
     method:'POST',
@@ -6195,6 +6241,7 @@ function showView(view){
   if(window.innerWidth<=768)closeSidebar();
 }
 function renderView(v){
+  try{ autoBadge(); }catch(e){}
   ({hoy:renderHoy,alertas:renderAlertas,cargas:renderCargas,nueva_carga:renderNuevaCarga,mails:renderBandeja,cobranza:renderCobranza,cashflow:renderCashFlow,liberaciones:renderLiberaciones,documentos:renderDocumentos,pagares:renderPagares,contratos:renderContratos,tarifario:renderTarifario,contactos:renderContactos,automatizacion:renderAutomatizacion,log:renderLog,config:renderConfig}[v]||renderAlertas)();
   mostrarAvisoColumnas();
 }
@@ -6410,7 +6457,7 @@ function hoyGrupos(){
   const alerts = getAlerts();
   const pend = (typeof _mc !== 'undefined' && _mc) ? (_mc.pendientes || 0) : 0;
   const pos = hoyPospuestos();
-  const key = _alertsKey + '|' + pend + '|' + JSON.stringify(pos);
+  const key = _alertsKey + '|' + pend + '|' + JSON.stringify(pos) + '|' + _lbm.version;
   if(_hoyCache && _hoyKey === key) return _hoyCache;
   const esc = escaparHtml, v = (r, c) => String((r || {})[c] || '').trim();
   const neg = negocioActivo === 'buzaram' ? 'buzaram' : 'axt';
@@ -6458,6 +6505,11 @@ function hoyGrupos(){
       const e = fcEstadoPedido(it.row) || {}; it.t = (e.habiles || '?') + ' d hábiles'; it.tc = 'a'; return it; }),
     nota: 'Un borrador a quien recibe la Solicitud de FC, con todas las cargas.',
     acciones: [{ label: n => 'Armar el recordatorio (' + n + ')', fn: items => recordarFC(items.map(it => hoyIdxDeHoja(it.hojas[0])).filter(i => i >= 0)) }] });
+  add({ id: 'libera_mail', nivel: 'hoy', ico: '📬', tit: 'Liberaciones por mail para revisar', unidad: 'mail', que: 'el forwarder liberó una parte y no dice cuáles',
+    items: lbmPendientes().map(p => ({ key: p.key, sinCheck: true, q: esc(lbmTitulo(p) + ' · ' + p.filas.length + ' carga' + (p.filas.length > 1 ? 's' : '') + ' en el pedido'),
+      p: esc(lbmDetalle(p)), t: 'revisar', tc: 'a', accion: { label: 'Ver mail', onclick: "lbmVerMail('" + p.hilo + "')" } })),
+    nota: 'Lo seguro (el OK y las liberaciones que nombran las cargas) ya lo marcó n8n solo. Esto se marca a mano en Liberaciones.',
+    acciones: [{ label: () => 'Abrir Liberaciones', sinSel: true, fn: () => showView('liberaciones') }] });
   if(typeof _docsListo !== 'undefined' && _docsListo){
     add({ id: 'no_coincide', nivel: 'hoy', ico: '❗', tit: 'Facturas que no coinciden', unidad: 'factura', que: 'n8n las controló contra la planilla y no se anotaron',
       items: docsNoCoinciden().map(d => ({ key: 'nc:' + d.clave, clave: d.clave, sinCheck: true,
@@ -8290,17 +8342,9 @@ function cargasCadBankSinTelex(){
   });
   return out;
 }
-// Pedido del usuario (excepcion a "nada escribe sin confirmacion"): el BL Original de los contratos CAD BANK se escribe solo,
-// con aviso y LOG. Solo celdas de TELEX vacias, releyendo la fila antes; lo que ya tiene otra cosa no se toca.
-let _telexAutoVersion = -1, _telexAutoCorriendo = false;
-function telexCadBankAuto(){
-  if(!accessToken || _telexAutoCorriendo || _telexAutoVersion === _dataVersion) return;
-  _telexAutoVersion = _dataVersion;
-  const pend = cargasCadBankSinTelex();
-  if(!pend.vacias.length && !pend.cadBank.length) return;
-  _telexAutoCorriendo = true;
-  return marcarTelexCadBank(true).catch(e => console.warn('BL Original automatico:', e)).then(() => { _telexAutoCorriendo = false; });
-}
+// El BL Original de los contratos CAD BANK se escribe solo, pero lo hace n8n (workflow Documentos, nodos "CAD BANK: …", n8n/codigo/cad_*.js),
+// cada 10 minutos y sin depender de que alguien tenga el hub abierto (15/12/2026). Desde el hub queda el boton, con confirmacion, para hacerlo ya.
+let _telexAutoVersion = -1;
 async function marcarTelexCadBank(auto){
   if(!accessToken){ if(!auto) alert('Conectate con Google primero para escribir en la planilla.'); return; }
   if(!contratos.length){ try{ await loadContratos(); }catch(e){} }
@@ -8348,16 +8392,9 @@ async function marcarTelexCadBank(auto){
   if(currentView === 'cargas') renderCargas();
 }
 
-// Boton de la barra de Cargas: aparece solo si hay cargas CAD BANK con el TELEX vacio. Los contratos cerrados se leen una vez.
-function botonTelexCadBank(){
-  if(COL.TELEX === undefined || COL.TELEX < 0) return '';
-  if(accessToken && !_contratosCerr && !_contratosCerrCargando){
-    cargarContratosCerrados().then(() => { const pp = cargasCadBankSinTelex(); if(currentView === 'cargas' && (pp.vacias.length || pp.cadBank.length)) renderCargas(); }).catch(() => {});
-  }
-  const pn = cargasCadBankSinTelex(), n = pn.vacias.length + pn.cadBank.length;
-  if(n && accessToken){ setTimeout(telexCadBankAuto, 0); return ''; }   // se escribe solo (ver telexCadBankAuto)
-  return n ? '<button class="t-filtros-btn" onclick="marcarTelexCadBank()" title="Cargas cuyo contrato tiene Forma de pago CAD BANK y el TELEX vacío: escribe BL Original en el TELEX (te muestra cuáles antes)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V10M9 21V10M15 21V10M19 21V10M2 10l10-6 10 6"/></svg> BL Original en TELEX (' + n + ')</button>' : '';
-}
+// El boton "BL Original en TELEX" de la barra de Cargas ya no aparece (15/12/2026): lo hace n8n solo y lo avisa en el panel de la
+// campanita, desde donde se puede deshacer. marcarTelexCadBank queda por si hace falta llamarlo a mano.
+function botonTelexCadBank(){ return ''; }
 
 // Escribir (o pegar) a mano el numero de contrato en la tabla recalcula la carga con ese contrato, igual que elegirlo de la lista:
 // precio, flete, incoterm, servicios, Total CFR, TOTAL FINAL, precio final x tn y fecha estimada de cobro. Todo queda como cambio
@@ -9996,9 +10033,319 @@ function armarLiberacion(filas){
   return { asunto, html, texto };
 }
 
+// ─── LIBERACIONES QUE LLEGAN POR MAIL (15/12/2026) ──────────────────────────────
+// Las respuestas al hilo de cada "Solicitud liberación" (el OK de la contraparte -> TELEX "recibir"; la liberación del forwarder ->
+// TELEX = SI) las lee y las marca SOLAS n8n (workflow Documentos, rama "Liberación: ..."; código en n8n/codigo/lib_*.js), así anda
+// siempre aunque nadie tenga el hub abierto. Lo dudoso (el forwarder dice que libera una parte y no dice cuáles) n8n no lo escribe:
+// lo deja en la marca de la corrida (N8N_ESTADO, fila "documentos", detalle.liberaciones.revisar) y el hub lo muestra acá para
+// marcarlo a mano. Cada aviso trae su negocio: solo se muestran los del negocio abierto (nunca se mezclan AXT y Buzaram).
+const LBM_DESCARTADAS = 'hub_lib_mail_descartadas';
+var _lbm = { revisar: [], hechas: [], ms: 0, cargando: false, ultima: 0, version: 0 };
+function lbmNegocio(){ return negocioActivo === 'buzaram' ? 'buzaram' : 'axt'; }
+const lbmNorm = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+function lbmEsperando(r){ const t = String(r[COL.TELEX] || '').trim().toLowerCase(); return !!t && t !== 'si' && !telexNoAplica(t); }
+function lbmDescartadas(){ try{ return new Set(JSON.parse(localStorage.getItem(LBM_DESCARTADAS) || '[]')); }catch(e){ return new Set(); } }
+async function lbmCargar(forzar){
+  if(!accessToken || !cfg.hubSheetId || _lbm.cargando) return;
+  if(!forzar && Date.now() - _lbm.ultima < 4 * 60000) return;
+  _lbm.cargando = true;
+  try{
+    const r = await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + cfg.hubSheetId + '/values/' + encodeURIComponent('N8N_ESTADO!A2:J10'), { headers: { Authorization: 'Bearer ' + accessToken } });
+    if(r.ok){
+      const d = (((await r.json()).values) || []).map(n8nFila).find(x => x.wf === 'documentos');
+      const l = (d && d.detalle && d.detalle.liberaciones) || {};
+      _lbm.revisar = Array.isArray(l.revisar) ? l.revisar : []; _lbm.hechas = Array.isArray(l.hechas) ? l.hechas : []; _lbm.ms = l.ms || 0; _lbm.ultima = Date.now();
+    }
+  }catch(e){ console.warn('Liberaciones por mail:', e); }
+  finally{ _lbm.cargando = false; }
+  lbmAvisar();
+}
+function lbmAvisar(){
+  _lbm.version++; _hoyCache = null;
+  try{ hoyBadge(); }catch(e){}
+  try{ autoBadge(); }catch(e){}
+  if((currentView === 'hoy' || currentView === 'liberaciones') && !formularioAbierto()) renderView(currentView);
+}
+// Lo que quedó para revisar a mano, del negocio abierto, con las cargas que todavía esperan la liberación
+function lbmPendientes(){
+  const neg = lbmNegocio(), desc = lbmDescartadas(), todas = allRows.concat(filasCerradas());
+  return _lbm.revisar.filter(p => p && p.negocio === neg && !desc.has(p.key)).map(p => {
+    const filas = (p.filas || []).map(f => todas.find(r => r._sheetRow === f.fila && lbmNorm(r[COL.BL]) === lbmNorm(f.bl))).filter(r => r && lbmEsperando(r));
+    return filas.length ? Object.assign({}, p, { filas }) : null;
+  }).filter(Boolean);
+}
+function lbmFechaTxt(ms){ const d = new Date(ms); return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+function lbmTitulo(p){ return (p.de || 'El forwarder') + ' mandó una liberación'; }
+function lbmDetalle(p){ return 'BL ' + p.filas.map(r => String(r[COL.BL] || '').trim() || String(r[COL.CONTAINERS] || '').trim() || '—').join(', ') + ' · ' + lbmFechaTxt(p.fechaMs); }
+function lbmDescartar(key){
+  const s = lbmDescartadas(); s.add(key);
+  try{ localStorage.setItem(LBM_DESCARTADAS, JSON.stringify([...s].slice(-300))); }catch(e){}
+  showToast('Listo: no se vuelve a mostrar (solo en este navegador).', 'info');
+  lbmAvisar();
+}
+function lbmVerMail(hilo){ window.open('https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(hilo), '_blank'); }
+function lbmCajaHtml(){
+  const ps = lbmPendientes();
+  if(!ps.length) return '';
+  const esc = escaparHtml;
+  return '<div class="lbm-caja"><div class="lbm-tit">📬 Llegó por mail, para revisar <span>n8n no lo marcó solo porque no queda claro qué cargas libera</span></div>'
+    + ps.map(p => '<div class="lbm-it"><div><div class="iq">' + esc(lbmTitulo(p)) + ' · ' + p.filas.length + ' carga' + (p.filas.length > 1 ? 's' : '') + ' en el pedido</div>'
+      + '<div class="ip">' + esc(lbmDetalle(p)) + '</div>' + (p.nota ? '<div class="ip lbm-nota">⚠ ' + esc(p.nota) + '</div>' : '') + '</div>'
+      + '<div class="ia"><button class="btn primary" onclick="lbmVerMail(\'' + esc(p.hilo) + '\')">Ver mail</button>'
+      + '<button class="btn" onclick="lbmDescartar(\'' + esc(p.key) + '\')" title="Ya lo vi: no mostrarlo más (solo en este navegador)">Ya lo vi</button></div></div>').join('')
+    + '</div>';
+}
+
+// ─── AVISOS DE LO QUE HIZO n8n SOLO (15/12/2026) ─────────────────────────────
+// Pedido del usuario: n8n hace solo los cambios (BL Original de CAD BANK; "recibir" y SI de las liberaciones por mail) y el hub
+// avisa cada uno en un panel (la campanita de arriba): qué cambió (antes -> ahora), en qué carga y por qué. Desde ahí se puede
+// deshacer o cambiar. La lista sale del LOG: las filas que n8n anota con usuario "n8n" y, en la columna K, un JSON
+// { id, regla, negocio, fila, bl, antes, nuevo, hilo, msg }. Solo se muestran las del negocio abierto (Fuente del LOG y negocio del JSON):
+// nunca se mezclan AXT y Buzaram. "Visto" es por persona (este navegador).
+// Deshacer / Cambiar: relee la fila, escribe el TELEX (con confirmación), lo anota en el LOG (K = { deshace: id }) y, si se tilda,
+// en la pestaña AUTOMATICO_EXCEPCIONES de la planilla del hub: n8n la lee y no vuelve a hacerlo en esa carga (en liberaciones,
+// solo para ese mail: si llega otro, sí).
+const AUTO_HOJA = 'AUTOMATICO_EXCEPCIONES';
+const AUTO_ENCABEZADOS = ['Fecha', 'Negocio', 'BL', 'Fila', 'Regla', 'Origen', 'Usuario', 'Motivo'];
+const AUTO_VISTOS = 'hub_auto_vistos';
+const AUTO_DIAS = 14;
+const AUTO_TELEX = ['', 'Solicitado, falta ok', 'recibir', 'SI', 'BL Original'];
+const AUTO_REGLAS = {
+  cadbank: { ic: '🏦', tit: 'BL Original en el TELEX', noRepetir: 'Que n8n no vuelva a poner BL Original en esta carga' },
+  lib_si: { ic: '✅', tit: 'Liberación recibida: SI', noRepetir: 'Que n8n no vuelva a marcar SI en esta carga por este mail (si llega otro mail de liberación, sí)' },
+  lib_ok: { ic: '👍', tit: 'OK de la contraparte: a recibir', noRepetir: 'Que n8n no vuelva a poner "recibir" en esta carga por este OK' }
+};
+var _auto = { abierto: false, filtro: 'sinver', menu: '', hojaLista: false };
+function autoVistos(){ try{ return new Set(JSON.parse(localStorage.getItem(AUTO_VISTOS) || '[]')); }catch(e){ return new Set(); } }
+function autoGuardarVistos(s){ try{ localStorage.setItem(AUTO_VISTOS, JSON.stringify([...s].slice(-600))); }catch(e){} }
+function autoFechaLog(f){ const m = String(f || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null; }
+function autoJson(t){ t = String(t || '').trim(); if(t.charAt(0) !== '{') return null; try{ const j = JSON.parse(t); return j && typeof j === 'object' ? j : null; }catch(e){ return null; } }
+// Lo que hizo n8n en el negocio abierto, lo más nuevo primero, con lo que se hizo después desde el hub (deshecho / cambiado)
+function autoEventos(){
+  const fuente = String(getLogFuente()).toUpperCase(), neg = lbmNegocio();
+  const desde = new Date(); desde.setHours(0, 0, 0, 0); desde.setDate(desde.getDate() - AUTO_DIAS);
+  const despues = new Map(), ev = [];
+  (typeof logRows === 'undefined' ? [] : logRows).forEach(f => {
+    const k = autoJson(f[10]);
+    if(!k) return;
+    if(k.deshace){ despues.set(k.deshace, { usuario: String(f[9] || ''), valor: String(k.valor == null ? '' : k.valor), deshizo: !!k.deshizo, motivo: k.motivo || '' }); return; }
+    if(String(f[9] || '').trim().toLowerCase() !== 'n8n' || !k.id || !AUTO_REGLAS[k.regla]) return;
+    if(String(f[2] || '').trim().toUpperCase() !== fuente || k.negocio !== neg) return;
+    const d = autoFechaLog(f[0]);
+    if(d && d < desde) return;
+    ev.push({ id: String(k.id), regla: k.regla, fila: Number(k.fila) || 0, bl: String(k.bl == null ? (f[5] || '') : k.bl), antes: String(k.antes == null ? '' : k.antes),
+      nuevo: String(k.nuevo || ''), hilo: String(k.hilo || ''), msg: String(k.msg || ''), fecha: String(f[0] || ''), hora: String(f[1] || ''),
+      cliente: String(f[6] || ''), fc: String(f[3] || ''), porque: String(f[8] || '') });
+  });
+  ev.forEach(e => { e.despues = despues.get(e.id) || null; });
+  return ev.reverse();
+}
+function autoFila(e){
+  return allRows.concat(filasCerradas()).find(r => r._sheetRow === e.fila && lbmNorm(r[COL.BL]) === lbmNorm(e.bl)) || null;
+}
+function autoSinVer(ev){ const v = autoVistos(); return (ev || autoEventos()).filter(e => !e.despues && !v.has(e.id)); }
+function autoBadge(){
+  let n = 0;
+  try{ n = autoSinVer().length + lbmPendientes().length; }catch(e){ n = 0; }
+  const b = document.getElementById('auto-badge');
+  if(b){ b.textContent = n > 99 ? '99+' : (n ? String(n) : ''); if(n) b.classList.remove('hidden'); else b.classList.add('hidden'); }
+  const btn = document.getElementById('auto-btn');
+  if(btn && btn.setAttribute) btn.setAttribute('aria-label', 'Lo que hizo n8n solo' + (n ? ': ' + n + ' para mirar' : ''));
+  if(_auto.abierto) autoRender();
+  return n;
+}
+function autoAbrir(){
+  if(_auto.abierto){ autoCerrar(); return; }
+  _auto.abierto = true; _auto.menu = '';
+  let p = document.getElementById('auto-panel');
+  if(p) p.classList.remove('hidden');
+  autoRender();
+  setTimeout(() => { document.addEventListener('mousedown', _autoFuera, true); document.addEventListener('keydown', _autoEsc, true); }, 0);
+}
+function autoCerrar(){
+  _auto.abierto = false; _auto.menu = '';
+  const p = document.getElementById('auto-panel');
+  if(p) p.classList.add('hidden');
+  document.removeEventListener('mousedown', _autoFuera, true);
+  document.removeEventListener('keydown', _autoEsc, true);
+}
+function _autoFuera(ev){
+  const ov = document.getElementById('confirm-overlay');
+  if(ov && !ov.classList.contains('hidden')) return;          // la confirmación de Deshacer está encima: no cerrar
+  const p = document.getElementById('auto-panel'), b = document.getElementById('auto-btn');
+  if((p && p.contains(ev.target)) || (b && b.contains(ev.target))) return;
+  autoCerrar();
+}
+function _autoEsc(ev){
+  const ov = document.getElementById('confirm-overlay');
+  if(ev.key === 'Escape' && !(ov && !ov.classList.contains('hidden'))){ ev.preventDefault(); autoCerrar(); const b = document.getElementById('auto-btn'); if(b && b.focus) b.focus(); }
+}
+function autoFiltro(k){ _auto.filtro = k; _auto.menu = ''; autoRender(); }
+function autoMenu(id){ _auto.menu = _auto.menu === id ? '' : id; autoRender(); }
+function autoMarcarVistos(){ const s = autoVistos(); autoEventos().forEach(e => s.add(e.id)); autoGuardarVistos(s); autoBadge(); autoRender(); }
+function autoVisto(id){ const s = autoVistos(); s.add(id); autoGuardarVistos(s); }
+function autoDiaTxt(f){
+  const hoy = nowStr().fecha, ay = new Date(); ay.setDate(ay.getDate() - 1);
+  if(f === hoy) return 'Hoy';
+  if(f === ay.toLocaleDateString('es-AR')) return 'Ayer';
+  const d = autoFechaLog(f); return d ? String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') : f;
+}
+function autoItemHtml(e, vistos){
+  const esc = escaparHtml, R = AUTO_REGLAS[e.regla], r = autoFila(e), id = esc(e.id);
+  const v = t => '<span class="auto-v' + (t === 'SI' ? ' si' : '') + '">' + (t ? esc(t) : 'vacío') + '</span>';
+  const ahora = r ? String(r[COL.TELEX] || '').trim() : null;
+  const porque = e.regla === 'cadbank' ? (/^contrato/i.test(e.porque) ? 'Por el ' : 'Porque ') + e.porque : 'Por el ' + e.porque;
+  const nuevo = !e.despues && !vistos.has(e.id);
+  let h = '<div class="auto-it' + (nuevo ? ' nuevo' : '') + (e.despues ? ' hecho' : '') + '"><div class="auto-ic" aria-hidden="true">' + R.ic + '</div><div class="auto-cu">'
+    + '<div class="auto-q"><span>' + esc(R.tit) + '</span><span class="auto-h">' + esc(e.hora) + '</span></div>'
+    + '<div class="auto-d">Fila ' + e.fila + ' · BL ' + esc(e.bl || '—') + (e.cliente ? ' · ' + esc(e.cliente) : '') + (e.fc ? ' · FC ' + esc(e.fc) : '') + '</div>'
+    + '<div class="auto-cambio">TELEX ' + v(e.antes) + ' → ' + v(e.nuevo) + '</div>'
+    + (e.porque ? '<div class="auto-d">' + esc(porque) + '</div>' : '');
+  if(e.despues){
+    const quien = esc(String(e.despues.usuario || '').split('@')[0] || 'alguien');
+    h += '<div class="auto-des">' + (e.despues.deshizo ? 'Deshecho' : 'Cambiado a ' + v(e.despues.valor)) + ' por ' + quien + (e.despues.motivo ? ' · ' + esc(e.despues.motivo) : '') + '</div>';
+  } else if(r && ahora !== e.nuevo.trim()){
+    h += '<div class="auto-des">Después alguien lo cambió: ahora el TELEX dice ' + v(ahora) + '</div>';
+  }
+  const btns = [];
+  if(e.hilo) btns.push('<button class="btn" onclick="autoVerMail(\'' + id + '\')">Ver mail</button>');
+  if(r) btns.push('<button class="btn" onclick="autoVerCarga(\'' + id + '\')">Ver carga</button>');
+  if(!e.despues && r && ahora === e.nuevo.trim()){
+    btns.push('<button class="btn" aria-expanded="' + (_auto.menu === e.id) + '" onclick="autoMenu(\'' + id + '\')">Cambiar ▾</button>');
+    btns.push('<button class="btn auto-dg" onclick="autoDeshacer(\'' + id + '\')">Deshacer</button>');
+  }
+  if(!r && !e.despues) h += '<div class="auto-d">No encuentro la carga en la fila ' + e.fila + ' (puede que se haya movido).</div>';
+  if(btns.length) h += '<div class="auto-btns">' + btns.join('') + '</div>';
+  if(_auto.menu === e.id){
+    h += '<div class="auto-menu" role="menu">' + AUTO_TELEX.map((t, i) => t === e.nuevo ? '' :
+      '<button role="menuitem" onclick="autoCambiar(\'' + id + '\',' + i + ')">' + (t ? esc(t) : 'vacío') + (t === e.antes ? ' <span>(lo que había antes)</span>' : '') + '</button>').join('') + '</div>';
+  }
+  return h + '</div></div>';
+}
+function autoRender(){
+  const p = document.getElementById('auto-panel');
+  if(!p || !_auto.abierto) return;
+  const esc = escaparHtml, nc = getNegocioConfig(), vistos = autoVistos();
+  const ev = autoEventos(), pend = lbmPendientes(), sinVer = autoSinVer(ev);
+  const f = _auto.filtro;
+  const chip = (k, t) => '<button class="auto-chip' + (f === k ? ' on' : '') + '" aria-pressed="' + (f === k) + '" onclick="autoFiltro(\'' + k + '\')">' + t + '</button>';
+  let h = '<div class="auto-ph"><div class="auto-pt"><div><div class="auto-t">Lo que hizo n8n solo · ' + esc(nc.label) + '</div>'
+    + '<div class="auto-s">Últimos ' + AUTO_DIAS + ' días · se actualiza cada 5 minutos</div></div>'
+    + '<button class="auto-x" onclick="autoCerrar()" aria-label="Cerrar">×</button></div>'
+    + '<div class="auto-filtros">' + chip('sinver', 'Sin ver (' + sinVer.length + ')') + chip('todo', 'Todo') + chip('revisar', 'Para revisar (' + pend.length + ')')
+    + (sinVer.length && f !== 'revisar' ? '<button class="auto-lnk" onclick="autoMarcarVistos()">Marcar todo como visto</button>' : '') + '</div></div>';
+  const lista = f === 'todo' ? ev : (f === 'sinver' ? sinVer : []);
+  let dia = '';
+  lista.forEach(e => {
+    const d = autoDiaTxt(e.fecha);
+    if(d !== dia){ dia = d; h += '<div class="auto-dia">' + esc(d) + '</div>'; }
+    h += autoItemHtml(e, vistos);
+  });
+  if(pend.length){
+    h += '<div class="auto-dia">Para revisar</div>' + pend.map(x => '<div class="auto-it rev"><div class="auto-ic" aria-hidden="true">📬</div><div class="auto-cu">'
+      + '<div class="auto-q"><span>' + esc(lbmTitulo(x)) + '</span></div><div class="auto-d">' + esc(lbmDetalle(x)) + '</div>'
+      + (x.nota ? '<div class="auto-d auto-warn">' + esc(x.nota) + '</div>' : '')
+      + '<div class="auto-btns"><button class="btn" onclick="lbmVerMail(\'' + esc(x.hilo) + '\')">Ver mail</button>'
+      + '<button class="btn primary" onclick="autoCerrar();showView(\'liberaciones\')">Marcar en Liberaciones</button>'
+      + '<button class="btn" onclick="lbmDescartar(\'' + esc(x.key) + '\')">Ya lo vi</button></div></div></div>').join('');
+  }
+  if(!lista.length && !pend.length){
+    h += '<div class="auto-vacio">' + (f === 'sinver' && ev.length ? 'Ya viste todo lo que hizo n8n. Está en "Todo".' : (f === 'revisar' ? 'No quedó nada para revisar.' : 'n8n no cambió nada solo en los últimos ' + AUTO_DIAS + ' días en ' + esc(nc.label) + '.')) + '</div>';
+  }
+  p.innerHTML = h;
+}
+function autoBuscar(id){ return autoEventos().find(x => x.id === id) || null; }
+function autoVerMail(id){ const e = autoBuscar(id); if(!e || !e.hilo) return; autoVisto(id); autoBadge(); lbmVerMail(e.hilo); }
+function autoVerCarga(id){
+  const e = autoBuscar(id), r = e && autoFila(e);
+  if(!r){ showToast('No encuentro esa carga en la planilla.', 'info'); return; }
+  autoVisto(id); autoCerrar();
+  if(currentView !== 'cargas') showView('cargas');
+  abrirPanelCarga(idxDeFila(r));
+  autoBadge();
+}
+function autoDeshacer(id){ return autoCambiar(id, -1); }
+// Escribe el TELEX con el valor de antes (Deshacer, idx -1) o con el elegido (Cambiar). Pide confirmación: es una escritura en la planilla.
+async function autoCambiar(id, idx){
+  const e = autoBuscar(id);
+  if(!e) return;
+  _auto.menu = '';
+  const deshacer = idx < 0, valor = deshacer ? e.antes : AUTO_TELEX[idx];
+  if(valor === undefined) return;
+  if(!accessToken){ alert('Conectate con Google primero para escribir en la planilla.'); return; }
+  const r = autoFila(e);
+  if(!r){ alert('No encuentro la carga de la fila ' + e.fila + ' (BL ' + (e.bl || '—') + '): puede que se haya movido. Cambiala a mano en la tabla.'); return; }
+  const esc = escaparHtml, v = t => '<b>' + (t ? esc(t) : 'vacío') + '</b>';
+  const detalle = '<div>Fila ' + e.fila + ' · BL ' + esc(e.bl || '—') + (e.cliente ? ' · ' + esc(e.cliente) : '') + '</div>'
+    + '<div style="margin:6px 0 8px;">TELEX ' + v(e.nuevo) + ' → ' + v(valor) + '</div>'
+    + '<label class="auto-chk"><input type="checkbox" id="auto-no-repetir" checked> ' + esc(AUTO_REGLAS[e.regla].noRepetir) + '</label>'
+    + '<label class="auto-mot">Motivo (opcional, queda en el LOG)<input type="text" id="auto-motivo" maxlength="200" autocomplete="off"></label>'
+    + '<div class="auto-nota">Que n8n no lo repita queda anotado en la pestaña ' + AUTO_HOJA + ' de la planilla del hub (se crea la primera vez).</div>';
+  const chk0 = document.getElementById('auto-no-repetir'); if(chk0) chk0.checked = true;
+  const mot0 = document.getElementById('auto-motivo'); if(mot0) mot0.value = '';
+  const ok = await showConfirm(deshacer ? 'Deshacer lo que hizo n8n' : 'Cambiar lo que hizo n8n',
+    deshacer ? 'El TELEX de esta carga vuelve a como estaba antes de que lo cambiara n8n.' : 'El TELEX de esta carga queda con el valor que elegiste.',
+    { icono: '↩️', okLabel: deshacer ? 'Deshacer' : 'Cambiar', detalle });
+  const chk = document.getElementById('auto-no-repetir'), mot = document.getElementById('auto-motivo');
+  const noRepetir = !!(chk && chk.checked), motivo = mot ? String(mot.value || '').trim() : '';
+  if(!ok){ autoRender(); return; }
+  let fresco;
+  try{ fresco = await releerFilasCarga([r._sheetRow], true); }
+  catch(err){ alert(err.message); return; }
+  const fv = (fresco[r._sheetRow] || {}).valores || [];
+  if(lbmNorm(fv[COL.BL]) !== lbmNorm(r[COL.BL])){ alert('La fila ' + r._sheetRow + ' cambió en la planilla (ahora tiene otro BL). No toqué nada: sincronizá y fijate.'); return; }
+  const hoy = String(fv[COL.TELEX] == null ? '' : fv[COL.TELEX]).trim();
+  if(hoy !== e.nuevo.trim()){ alert('El TELEX de la fila ' + r._sheetRow + ' ya no dice "' + e.nuevo + '" (ahora dice "' + (hoy || 'vacío') + '"): alguien lo cambió. No toqué nada.'); return; }
+  const okW = await writeCell(idxDeFila(r), COL.TELEX, valor);
+  if(!okW){ alert('No se pudo escribir en la planilla. No se cambió nada.'); return; }
+  r[COL.TELEX] = valor;
+  if(valor === 'SI') await pintarCeldas([r._sheetRow], COL.TELEX, COLOR_BLANCO);
+  let excOk = true;
+  if(noRepetir) excOk = await autoAgregarExcepcion(e, motivo);
+  await appendLog({ fc: e.fc, fcServ: '', bl: e.bl, customer: e.cliente,
+    accion: deshacer ? 'deshizo lo automático de n8n' : 'cambió lo automático de n8n',
+    detalle: 'TELEX "' + e.nuevo + '" -> "' + (valor || 'vacío') + '"' + (motivo ? ' · ' + motivo : '') + (noRepetir && excOk ? ' · n8n no lo repite' : ''),
+    extra: JSON.stringify({ deshace: e.id, valor, deshizo: deshacer, motivo }) });
+  autoVisto(id);
+  _dataVersion++;
+  showToast((deshacer ? '↩ Deshecho: ' : '✓ Cambiado: ') + 'TELEX de la fila ' + r._sheetRow + ' = ' + (valor || 'vacío'), 'ok');
+  if(noRepetir && !excOk) showToast('Ojo: no pude anotar que n8n no lo repita (pestaña ' + AUTO_HOJA + '). Puede volver a hacerlo en la próxima vuelta.', 'warn', 10000);
+  await loadLog();
+  autoBadge();
+  if(currentView && !formularioAbierto()) renderView(currentView);
+}
+// Pestaña de excepciones en la planilla del hub (la lee n8n). Se crea la primera vez que alguien deshace algo.
+async function autoAsegurarHoja(){
+  if(_auto.hojaLista) return true;
+  const base = 'https://sheets.googleapis.com/v4/spreadsheets/' + cfg.hubSheetId;
+  const hd = { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' };
+  try{
+    const rm = await fetch(base + '?fields=sheets.properties(title)', { headers: { Authorization: 'Bearer ' + accessToken } });
+    if(!rm.ok) return false;
+    const ya = (((await rm.json()).sheets) || []).some(s => ((s.properties || {}).title || '') === AUTO_HOJA);
+    if(!ya){
+      const r1 = await fetch(base + ':batchUpdate', { method: 'POST', headers: hd, body: JSON.stringify({ requests: [{ addSheet: { properties: { title: AUTO_HOJA } } }] }) });
+      if(!r1.ok) return false;
+      const r2 = await fetch(base + '/values/' + encodeURIComponent(AUTO_HOJA + '!A1:H1') + '?valueInputOption=RAW', { method: 'PUT', headers: hd, body: JSON.stringify({ values: [AUTO_ENCABEZADOS] }) });
+      if(!r2.ok) return false;
+    }
+    _auto.hojaLista = true;
+    return true;
+  }catch(e){ console.warn('autoAsegurarHoja:', e); return false; }
+}
+async function autoAgregarExcepcion(e, motivo){
+  if(!cfg.hubSheetId || !(await autoAsegurarHoja())) return false;
+  const fila = [nowStr().fecha, lbmNegocio(), e.bl, String(e.fila), e.regla, e.regla === 'cadbank' ? '' : (e.msg || ''), getMiEmail(), motivo || ''];
+  try{
+    const r = await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + cfg.hubSheetId + '/values/' + encodeURIComponent(AUTO_HOJA + '!A:H') + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',
+      { method: 'POST', headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' }, body: JSON.stringify({ values: [fila] }) });
+    return r.ok;
+  }catch(err){ return false; }
+}
+
 // ─── LIBERACIONES ────────────────────────────────────────────────────────────
 
-async function marcarPedroOkBulk(rowIndices){
+async function marcarPedroOkBulk(rowIndices, origen){
   if(!accessToken){alert('Conectate con Google primero.');return;}
   const label=getNegocioConfig().label;
   const n=rowIndices.length;
@@ -10006,13 +10353,13 @@ async function marcarPedroOkBulk(rowIndices){
   const confirmed=await showConfirm(label+' dio el OK',
     'Se marca TELEX como "recibir" en '+n+' carga'+(n>1?'s':'')+' de la planilla.',
     { icono:'👍', okLabel:'Marcar '+n+' carga'+(n>1?'s':''),
-      detalle: rowsSel.map(function(r){ return '<div>• '+((r[COL.CUSTOMER]||'').trim()||'—')+' · BL '+((r[COL.BL]||'').trim()||'—')+'</div>'; }).join('') });
+      detalle: (origen?'<div style="color:var(--text3);margin-bottom:4px;">Según el '+escaparHtml(origen)+'</div>':'')+rowsSel.map(function(r){ return '<div>• '+((r[COL.CUSTOMER]||'').trim()||'—')+' · BL '+((r[COL.BL]||'').trim()||'—')+'</div>'; }).join('') });
   if(!confirmed) return;
   showToast('Actualizando...');
   for(const rowIdx of rowIndices){
     const row=filaPorIdx(rowIdx);if(!row)continue;
     await writeCell(rowIdx,COL.TELEX,'recibir');
-    await appendLog({fc:(row[COL.INVOICE_CLIENTE]||'').trim(),fcServ:'',bl:(row[COL.BL]||'').trim(),customer:(row[COL.CUSTOMER]||'').trim(),accion:'ok liberacion - a recibir',detalle:''});
+    await appendLog({fc:(row[COL.INVOICE_CLIENTE]||'').trim(),fcServ:'',bl:(row[COL.BL]||'').trim(),customer:(row[COL.CUSTOMER]||'').trim(),accion:'ok liberacion - a recibir',detalle:origen||''});
   }
   // Paso intermedio: sigue pendiente, queda naranja
   await pintarCeldas(sheetRowsDe(rowIndices), COL.TELEX, COLOR_NARANJA);
@@ -10020,21 +10367,21 @@ async function marcarPedroOkBulk(rowIndices){
   await loadLog();await loadData();
 }
 
-async function marcarLiberadoBulk(rowIndices){
+async function marcarLiberadoBulk(rowIndices, origen){
   if(!accessToken){alert('Conectate con Google primero.');return;}
   const n=rowIndices.length;
   const rowsSel=rowIndices.map(function(i){ return filaPorIdx(i); }).filter(Boolean);
   const confirmed=await showConfirm('Confirmar liberación recibida',
     'Se marca TELEX = SI en '+n+' carga'+(n>1?'s':'')+' de la planilla.',
     { icono:'✅', okLabel:'Confirmar',
-      detalle: rowsSel.map(function(r){ return '<div>• '+((r[COL.CUSTOMER]||'').trim()||'—')+' · BL '+((r[COL.BL]||'').trim()||'—')+'</div>'; }).join('') });
+      detalle: (origen?'<div style="color:var(--text3);margin-bottom:4px;">Según el '+escaparHtml(origen)+'</div>':'')+rowsSel.map(function(r){ return '<div>• '+((r[COL.CUSTOMER]||'').trim()||'—')+' · BL '+((r[COL.BL]||'').trim()||'—')+'</div>'; }).join('') });
   if(!confirmed) return;
   showToast('Actualizando...');
   const label=getNegocioConfig().label;
   for(const rowIdx of rowIndices){
     const row=filaPorIdx(rowIdx);if(!row)continue;
     await writeCell(rowIdx,COL.TELEX,'SI');
-    await appendLog({fc:(row[COL.INVOICE_CLIENTE]||'').trim(),fcServ:'',bl:(row[COL.BL]||'').trim(),customer:(row[COL.CUSTOMER]||'').trim(),accion:'liberacion recibida',detalle:''});
+    await appendLog({fc:(row[COL.INVOICE_CLIENTE]||'').trim(),fcServ:'',bl:(row[COL.BL]||'').trim(),customer:(row[COL.CUSTOMER]||'').trim(),accion:'liberacion recibida',detalle:origen||''});
   }
   // El SI final va en BLANCO: la carga ya esta liberada, deja de necesitar atencion.
   // Los pasos intermedios (solicitado / recibir) se quedan en naranja.
@@ -10073,6 +10420,7 @@ function renderLiberaciones(){
     <div class="stat-card"><div class="stat-label">Liberado</div><div class="stat-value" style="color:var(--ok)">${liberado}</div><div class="stat-sub">TELEX = SI</div></div>
   </div>`;
 
+  html+=lbmCajaHtml();
   if(!rows.length){html+=`<div class="empty"><div class="empty-icon">✓</div>Sin liberaciones pendientes.</div>`;document.getElementById('content').innerHTML=html;return;}
 
   window._libSelectedRows=new Set();
@@ -18726,7 +19074,11 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
+  { fecha: '15/12/2026', versiones: ['docs-2026-12-15c'], cambio: 'Documentos: cada cambio que hace solo en el TELEX (BL Original de CAD BANK, "recibir" y SI de las liberaciones) se anota en el LOG con lo que había antes (columna K), para el panel de avisos del hub. Lee la pestaña AUTOMATICO_EXCEPCIONES del hub y no vuelve a hacer lo que alguien deshizo desde el panel (en liberaciones, solo para ese mail). El "recibir" ya no se pinta de naranja (como el hub)', control: 'Campanita de arriba: "Lo que hizo n8n solo", con Deshacer y Cambiar; tarjeta Documentos: versión docs-2026-12-15c' },
+  { fecha: '15/12/2026', versiones: ['docs-2026-12-15b'], cambio: 'Documentos: pone solo "BL Original" en el TELEX de las cargas cuyo contrato (abierto o cerrado, de la planilla de su negocio) tiene Forma de pago CAD BANK y el TELEX vacío, y pasa a "BL Original" las que todavía dicen "CAD BANK". Antes lo hacía el hub y solo con alguien que lo tuviera abierto. Relee la fila antes de escribir y anota en el LOG (usuario n8n); lo que ya tiene otra cosa en el TELEX no se toca', control: 'LOG: "TELEX BL Original (CAD BANK) automático, n8n", una línea por carga con el contrato; tarjeta Documentos: versión docs-2026-12-15b y el aviso "BL Original puesto solo en el TELEX (CAD BANK)"; en Cargas, el botón "BL Original en TELEX" solo aparece si quedó alguna sin hacer' },
+  { fecha: '15/12/2026', versiones: ['docs-2026-12-15'], cambio: 'Documentos: lee las respuestas al hilo de cada "Solicitud liberación" y marca solo el TELEX: el OK de la contraparte (Pedro en AXT; Newsan en Buzaram) pone "recibir" y la liberación del forwarder pone SI, solo en las cargas que nombra el mail (o todas si no nombra ninguna o dice "todas"). Relee la fila antes, pinta la celda y anota en el LOG (usuario n8n). Si dice que libera una parte sin decir cuáles, no escribe: queda para revisar', control: 'Liberaciones y Para hacer hoy: "Llegó por mail, para revisar" con lo dudoso; LOG: "liberacion recibida (automático, n8n)"; tarjeta Documentos: versión docs-2026-12-15 y el aviso "TELEX marcado solo por mail"' },
   { fecha: '14/12/2026', versiones: ['etapa1-2026-12-14'], cambio: 'Etapa 1: en una solicitud de Argen con varias planillas del despachante, cada planilla sale como una carga aparte aunque compartan booking (el 14/12 el paso Normalizar v2 juntó 4 planillas con el booking 59346553 en una sola carga de 84,86 tn). Solo se juntan las líneas de una misma planilla. Si igual salen menos cargas que planillas, la carga queda en confianza baja con aviso; y el hub, si ve menos cargas preparadas que planillas, no usa lo de n8n y lee cada planilla él mismo', control: 'Mails de carga: la solicitud CTTO 26088/26086 Norfolk aparece como 4 cargas (una por planilla); tarjeta Etapa 1: versión etapa1-2026-12-14' },
+  { fecha: '14/12/2026', versiones: ['docs-2026-12-14b'], cambio: 'Documentos: los análisis de calidad de Nutrin (archivo con el nombre del lote, "PA1V-0149.pdf", que dice CERTIFICATE OF ANALYSIS) se reconocen como análisis y se guardan en la carpeta de la carga; antes se descartaban como "no es un documento de la carga"', control: 'Documentos: el próximo mail de Nutrin con análisis los muestra tildados como Análisis en la carga; tarjeta Documentos: versión docs-2026-12-14b' },
   { fecha: '14/12/2026', versiones: ['docs-2026-12-14'], cambio: 'Documentos: en la factura de Buzaram de una carga de harina (Peanut flour en la planilla) se controla que la factura diga "Peanut oil cake" y no "flour"', control: 'Documentos → No coinciden: una factura de harina que diga "flour" aparece con "Producto (pedimos Peanut oil cake…)"; tarjeta Documentos: versión docs-2026-12-14' },
   { fecha: '11/12/2026', versiones: ['docs-2026-12-11c'], cambio: 'Documentos: las toneladas de las facturas de Argen se leen bien aunque el lector de PDF pegue el año de la cosecha delante (la 1404 se leía 202625 tn en vez de 25). Solo afecta la comparación con el script (FC_PARALELO): en Cargas no se escriben toneladas', control: 'FC_PARALELO: la factura 1404 ya no figura con diferencia de toneladas; tarjeta Documentos: versión docs-2026-12-11c' },
   { fecha: '11/12/2026', versiones: ['docs-2026-12-11b'], cambio: 'Documentos: las facturas del proveedor de BUZARAM (Nutrin a "Buzaram Company S.A.") también se anotan solas en Cargas de Buzaram: Invoice Proveedor (últimos 4 dígitos) y Containers, por el lote y SOLO en celdas vacías. Cada factura va solo a la planilla de su negocio: si dice AXT/Lombard y la carga está en Buzaram (o al revés), o nombra a los dos, no se anota y queda para revisar. Las de Buzaram de los últimos 7 días se vuelven a pasar una vez', control: 'Documentos: una factura de Nutrin a Buzaram aparece "anotado" con su fila de Buzaram y en CARGAS de Buzaram se ve el número y el contenedor; tarjeta Documentos: versión docs-2026-12-11b' },
@@ -19149,7 +19501,7 @@ function n8nPanelHtml(ahora){
 
 
 // Cada 5 minutos (con el hub abierto) se vuelve a contar cuantos mails de carga hay sin procesar.
-setInterval(() => { if(!window.__sinAutoGuardado && accessToken && !document.hidden) mcRefrescarBadge(); }, 300000);
+setInterval(() => { if(!window.__sinAutoGuardado && accessToken && !document.hidden){ mcRefrescarBadge(); lbmCargar().catch(() => {}); loadLog().catch(() => {}); } }, 300000);
 
 // ─── ACCIONES RÁPIDAS ────────────────────────────────────────────────────────
 
