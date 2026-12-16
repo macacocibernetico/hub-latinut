@@ -2050,6 +2050,8 @@ function setNegocio(n){
   // La tabla es de un negocio: al cambiar se limpian sus filtros, lo pendiente
   // y las columnas con formula (son de otra planilla).
   cargasColFiltros = {}; cargasColCond = {}; cargasColSort = null; cargasPend = {}; _formulaCols = null; _tablaSel = null;
+  // La busqueda tambien es del negocio: si quedaba puesta, la tabla del otro aparecia vacia.
+  cargasSearch = ''; if(_buscaTimer){ clearTimeout(_buscaTimer); _buscaTimer = null; }
   logVerTodos = false;
   cfFiltros = [];
   cfFiltroEntidades = new Set();
@@ -6786,7 +6788,24 @@ function cargasBuscarInput(el){
     if(n){ n.focus(); const p = (ini === null || ini === undefined) ? v.length : Math.min(ini, v.length); try{ n.setSelectionRange(p, p); }catch(_){} }
   }, 400);
 }
+// Si se estaba escribiendo en el buscador y la tabla se redibuja (sincronizar, avisos de n8n, etc.),
+// el buscador nuevo recupera el foco y la posicion del cursor: si no, lo que se tipeaba se perdia.
 function renderCargas(showAll, sort){
+  const a = document.activeElement;
+  const escribiendo = !!(a && a.id === 'cargas-search-input');
+  const pos = escribiendo ? a.selectionStart : null;
+  const r = _renderCargasCuerpo(showAll, sort);
+  if(escribiendo){
+    const n = document.getElementById('cargas-search-input');
+    if(n && n !== a && n.isConnected !== false){
+      n.focus();
+      const p = (pos === null || pos === undefined) ? String(n.value || '').length : Math.min(pos, String(n.value || '').length);
+      try{ n.setSelectionRange(p, p); }catch(_){}
+    }
+  }
+  return r;
+}
+function _renderCargasCuerpo(showAll, sort){
   _editCargaAbierta = false;
   if(cargasVista !== 'tabla') _etaOrdenFijo = null;
   if(showAll !== undefined) cargasShowAll = showAll;
