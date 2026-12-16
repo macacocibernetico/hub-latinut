@@ -7819,6 +7819,12 @@ function anotarCeldaTabla(row, c, v, nota, silencioso){
   const g = row && row._grupo;
   if(g){
     if(!celdaEditableJuntada(c)){ avisoParteTabla(g, c, silencioso); return false; }
+    // Si las filas tienen valores distintos, la juntada muestra "A / B". Confirmar esa celda sin cambiarla (Enter, pegar, rellenar)
+    // escribía "A / B" en todas las filas y las dejaba mezcladas (pasó el 16/12/2026 con los lotes de las filas 899 y 900): no se escribe nada.
+    if(/ \/ /.test(String(row[c] || '')) && String(v == null ? '' : v).trim() === String(row[c]).trim()){
+      if(!silencioso) showToast('«' + String(encabezadosCargas()[c] || colIndexToLetter(c)).trim() + '» tiene un valor distinto en cada fila: no se escribió nada. Para cambiarlo, abrí el reparto o escribí el valor nuevo.', 'info', 6000);
+      return false;
+    }
     if(colFleteRepartido(c)) return repartirFleteGrupo(g, c, v, nota);
     g.forEach(r => anotarCambioTabla(r, c, v, nota));
     return true;
@@ -19090,6 +19096,7 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
+  { fecha: '16/12/2026', versiones: ['docs-2026-12-16'], cambio: 'Documentos: lo que queda para revisar se reintenta 7 días contados desde la fecha del mail. Antes se contaban desde la última vez que n8n lo miraba, y como cada reintento reiniciaba el plazo, lo viejo sin carga (BL de otras operaciones, documentos que no se atan a nada) se reintentaba para siempre y ocupaba los 20 lugares de cada vuelta. Además, lo que manda TIBA (otro negocio) y no se ata a ninguna carga de AXT ni de Buzaram queda registrado una sola vez y no se reintenta.', control: 'En DOCUMENTOS, lo "para revisar" con mail de hace más de 7 días deja de cambiar su fecha de proceso (columna C). Las corridas reintentan menos.' },
   { fecha: '15/12/2026', versiones: ['docs-2026-12-15g'], cambio: 'Documentos: cuando llegan varias FC de AXT para la misma fila (una invoice por contenedor, como la pasta de maní de 15914 y 15915), se anotan juntas con coma. Antes se escribían una por una en la misma celda y quedaba solo la última. Si la celda ya tiene la de otro contenedor de esa fila, la nueva se suma (nunca más números que contenedores, y solo si la celda sigue diciendo lo mismo). Las que se pisaron el 15/12 se vuelven a pasar una vez y se completan solas', control: 'Invoice Cliente de las filas 949, 950, 952 y 954 de AXT con todas sus facturas separadas por coma; en la campanita, un aviso por celda' },
   { fecha: '15/12/2026', versiones: ['docs-2026-12-15f'], cambio: 'Documentos: las FC de AXT o de Buzaram que no coinciden con lo pedido (packing, producto, lote, toneladas, precio...) ahora se avisan por mail, en el mismo aviso de los conflictos: a quienes tienen Sí en Aviso_n8n de CONTACTOS, un mail por negocio, cada factura una sola vez. Las que ya estaban registradas así antes no se avisan', control: 'Mail "n8n · Buzaram: 1 factura no coincide con lo pedido" con el control que falló, lo que pedimos y lo que dice la factura' },
   { fecha: '15/12/2026', versiones: ['docs-2026-12-15e'], cambio: 'Documentos: las FC de Buzaram que dicen los lotes en plural ("LOTS: 14M-2175 14M-2190 14M-2192", "lots 100C-1069") quedaban "(sin lote)" y daban "no coincide": ahora se leen todos. El aviso de facturas que no coinciden decía "FC de AXT" y contaba las de los dos negocios: ahora dice cuántas de cada uno', control: 'Documentos: A4918, A4919 y A4894 sin el error de lote; Automatización: el aviso dice (AXT n · Buzaram n)' },
