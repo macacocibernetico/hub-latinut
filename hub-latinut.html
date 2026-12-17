@@ -1709,6 +1709,7 @@ body.mc-hay:not(.sin-google) .mobile-toggle::after{content:'';position:absolute;
 .auto-mot{display:flex;flex-direction:column;gap:4px;margin:8px 0 4px;color:var(--text3);font-size:12.5px;}
 .auto-mot input{border:1px solid var(--border);border-radius:8px;padding:6px 8px;font:inherit;font-size:13px;color:var(--text);}
 .auto-nota{color:var(--text3);font-size:12px;margin-top:6px;}
+.auto-panel.hidden,.auto-badge.hidden{display:none;}
 @media (max-width:700px){.auto-panel{top:64px;right:12px;left:12px;width:auto;}}
 .lbm-caja{background:var(--bg2);border:1px solid var(--border);border-left:3px solid var(--ok);border-radius:var(--radius-lg);margin:0 0 16px;}
 .lbm-tit{font-weight:700;font-size:14px;padding:10px 14px;border-bottom:1px solid var(--bg3);} .lbm-tit span{color:var(--text3);font-weight:400;font-size:12.5px;margin-left:6px;}
@@ -10402,13 +10403,45 @@ async function lbmCargar(forzar){
       const d = (((await r.json()).values) || []).map(n8nFila).find(x => x.wf === 'documentos');
       const l = (d && d.detalle && d.detalle.liberaciones) || {};
       _lbm.revisar = Array.isArray(l.revisar) ? l.revisar : []; _lbm.hechas = Array.isArray(l.hechas) ? l.hechas : []; _lbm.ms = l.ms || 0; _lbm.ultima = Date.now();
+      _lbm.docsFecha = d ? String(d.fecha || '') : ''; _lbm.docsLeido = true;
     }
   }catch(e){ console.warn('Liberaciones por mail:', e); }
   finally{ _lbm.cargando = false; }
   lbmAvisar();
 }
+// Aviso si el workflow Documentos de n8n deja de correr (17/12/2026: el horario se frenó solo de 14:08 a 14:44, sin ningún
+// error, y la FC 15944 de AXT no se leyó). Corre cada 10 minutos: si la última corrida anotada en N8N_ESTADO tiene más de
+// 30 minutos, se avisa en la campanita (cuenta en el número y va arriba de todo) y con un cartel una vez por parada.
+// Es el mismo workflow para AXT y Buzaram, así que el aviso sale en los dos.
+const N8N_PARADO_MIN = 30;
+function n8nDocsParado(ahora){
+  if(!_lbm.docsLeido) return null;
+  const d = n8nFecha(_lbm.docsFecha);
+  const ms = d ? (ahora || Date.now()) - d.getTime() : Infinity;
+  if(ms <= N8N_PARADO_MIN * 60000) return null;
+  return { ms, hace: d ? n8nHace(ms) : '', fecha: _lbm.docsFecha };
+}
+function n8nParadoHtml(){
+  const p = n8nDocsParado();
+  if(!p) return '';
+  return '<div class="auto-it rev auto-parado"><div class="auto-ic" aria-hidden="true">⛔</div><div class="auto-cu">'
+    + '<div class="auto-q"><span>n8n dejó de leer los documentos</span></div>'
+    + '<div class="auto-d">' + (p.hace ? 'La última corrida del workflow Documentos fue ' + escaparHtml(p.hace) : 'El workflow Documentos todavía no anotó ninguna corrida')
+    + ' y debería correr cada 10 minutos. Mientras tanto, las FC, BL y liberaciones que lleguen por mail no se leen ni se anotan.</div>'
+    + '<div class="auto-d auto-warn">Hay que reactivarlo en n8n (Documentos de las cargas → desactivar y volver a activar). Lo que llegó en el medio se lee en la primera corrida.</div>'
+    + '<div class="auto-btns"><button class="btn" onclick="autoCerrar();showView(\'automatizacion\')">Ver en Automatización</button></div></div></div>';
+}
+var _n8nParadoAvisado = '';
+function n8nParadoToast(){
+  const p = n8nDocsParado();
+  if(!p){ _n8nParadoAvisado = ''; return; }
+  if(_n8nParadoAvisado === p.fecha) return;       // un solo cartel por parada (vuelve a avisar si corre y se frena de nuevo)
+  _n8nParadoAvisado = p.fecha;
+  try{ showToast('⛔ n8n no lee los documentos: la última corrida fue ' + (p.hace || 'nunca') + '. Mirá la campanita.', 'err', 10000); }catch(e){}
+}
 function lbmAvisar(){
   _lbm.version++; _hoyCache = null;
+  n8nParadoToast();
   try{ hoyBadge(); }catch(e){}
   try{ autoBadge(); }catch(e){}
   if((currentView === 'hoy' || currentView === 'liberaciones') && !formularioAbierto()) renderView(currentView);
@@ -10506,7 +10539,7 @@ function autoFila(e){
 function autoSinVer(ev){ const v = autoVistos(); return (ev || autoEventos()).filter(e => !e.despues && !v.has(e.id)); }
 function autoBadge(){
   let n = 0;
-  try{ n = autoSinVer().length + lbmPendientes().length; }catch(e){ n = 0; }
+  try{ n = autoSinVer().length + lbmPendientes().length + (n8nDocsParado() ? 1 : 0); }catch(e){ n = 0; }
   const b = document.getElementById('auto-badge');
   if(b){ b.textContent = n > 99 ? '99+' : (n ? String(n) : ''); if(n) b.classList.remove('hidden'); else b.classList.add('hidden'); }
   const btn = document.getElementById('auto-btn');
@@ -10594,6 +10627,8 @@ function autoRender(){
     + '<button class="auto-x" onclick="autoCerrar()" aria-label="Cerrar">×</button></div>'
     + '<div class="auto-filtros">' + chip('sinver', 'Sin ver (' + sinVer.length + ')') + chip('todo', 'Todo') + chip('revisar', 'Para revisar (' + pend.length + ')')
     + (sinVer.length && f !== 'revisar' ? '<button class="auto-lnk" onclick="autoMarcarVistos()">Marcar todo como visto</button>' : '') + '</div></div>';
+  const parado = n8nParadoHtml();
+  h += parado;
   const lista = f === 'todo' ? ev : (f === 'sinver' ? sinVer : []);
   let dia = '';
   lista.forEach(e => {
