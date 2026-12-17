@@ -454,6 +454,13 @@ body.tabla-full-on{overflow:hidden;}
 .t-grid td.t-marca::before{content:'\2709';font-size:12px;margin-right:4px;}
 .t-grid tbody tr td.t-duda::before{content:'?';display:inline-block;width:14px;height:14px;border-radius:50%;background:#3b1f78;color:#fff;font-size:11px;line-height:14px;text-align:center;margin-right:5px;font-weight:700;}
 .t-grid td.editando{padding:0;overflow:visible;}
+.t-cli{position:relative;}
+.t-cli-lista{position:absolute;left:0;top:28px;z-index:60;min-width:280px;max-width:420px;max-height:300px;overflow:auto;background:var(--surface,#fff);border:1px solid var(--border);border-radius:8px;box-shadow:0 10px 28px rgba(0,0,0,.18);padding:4px;text-align:left;}
+.t-cli-op{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:6px 9px;border-radius:6px;cursor:pointer;font-size:13px;white-space:nowrap;}
+.t-cli-op small{color:var(--text3);font-size:11px;}
+.t-cli-op em{color:var(--text3);font-style:normal;font-size:11px;}
+.t-cli-op.act{background:var(--accent-light,rgba(0,0,0,.06));}
+.t-cli-vacio{padding:8px 10px;color:var(--text3);font-size:12px;}
 .t-grid .t-edit{width:100%;min-width:140px;height:26px;border:2px solid #1a73e8;padding:0 6px;font-size:13px;font-family:var(--font);outline:none;box-shadow:0 2px 8px rgba(0,0,0,.2);}
 .t-grid .fija{position:sticky;z-index:2;}
 .t-grid th{position:relative;}
@@ -8259,6 +8266,7 @@ function editarCelda(r, c, inicial){
   if(row._grupo && !celdaEditableJuntada(c)){ avisoParteTabla(row._grupo, c); return; }
   if(_tablaParteDe.get(row) && colCompartida(c)){ anotarCeldaTabla(row, c, valorVisible(row, c)); return; }   // solo avisa: es del contenedor
   if(c === COL.CONTRACT_CLIENTE && inicial === undefined && editarContratoEnTabla(r, c)) return;
+  if(c === COL.CUSTOMER && editarClienteEnTabla(r, c, inicial)) return;
   marcarCelda(r, c);
   const td = celdaTd(r, c);
   if(!td) return;
@@ -8297,22 +8305,24 @@ function editarCelda(r, c, inicial){
 // Al elegir uno, la carga toma de el precio, flete, servicios, totales y fecha estimada de cobro (la misma cuenta que
 // "Cambiar contrato"), pero como cambios pendientes en amarillo: se revisan y se guardan con "Revisar y guardar".
 // Devuelve false si el cliente no tiene contratos cargados (entonces se edita a mano como siempre).
-function editarContratoEnTabla(r, c){
+// clienteNuevo (desde la celda Customer): la lista es de los contratos de ESE cliente y el cliente se escribe recien
+// cuando se elige el contrato; sin contrato elegido no cambia nada (pedido del usuario 17/12/2026: obligar el contrato).
+function editarContratoEnTabla(r, c, clienteNuevo){
   const row = _tablaRows[r];
-  const cli = normTar((valorVisible(row, COL.CUSTOMER) || '').toString());
+  const cli = normTar((clienteNuevo || valorVisible(row, COL.CUSTOMER) || '').toString());
   const cands = contratos.filter(k => normTar(k.importador) === cli);
   if(!cands.length) return false;
   marcarCelda(r, c);
   const td = celdaTd(r, c);
   if(!td) return false;
-  const actual = valorVisible(row, c).trim();
+  const actual = clienteNuevo ? '' : valorVisible(row, c).trim();
   const prod = normTar(valorVisible(row, COL.PRODUCT)), pto = normTar(valorVisible(row, COL.PORT));
   const compat = k => (!prod || contratoAdmiteProducto(k, prod)) && (!pto || !k.puertos.length || k.puertos.some(x => normTar(x) === pto));
   const orden = cands.map(k => ({ k, ok: compat(k), esActual: normTar(k.contrato) === normTar(actual) }))
     .sort((a, b) => (b.ok - a.ok) || String(a.k.contrato).localeCompare(String(b.k.contrato)));
   const usd = n => isNaN(n) ? '—' : 'USD ' + n.toLocaleString('es-AR', { maximumFractionDigits: 2 });
   td.classList.add('editando');
-  td.innerHTML = '<select class="t-edit" id="t-edit"><option value="">' + (actual ? escH(actual) + ' (sin cambios)' : 'Elegí un contrato…') + '</option>'
+  td.innerHTML = '<select class="t-edit" id="t-edit"><option value="">' + (clienteNuevo ? 'Elegí el contrato de ' + escH(String(clienteNuevo)) + '…' : actual ? escH(actual) + ' (sin cambios)' : 'Elegí un contrato…') + '</option>'
     + orden.filter(o => !o.esActual).map(o => '<option value="' + escH(String(contratos.indexOf(o.k))) + '">'
       + escH(o.k.contrato + ' · ' + (o.k.producto || '—') + ' · ' + (o.k.puertoTxt || 'sin puerto') + ' · ' + usd(o.k.price) + (o.ok ? '' : ' ⚠ otro producto/puerto')) + '</option>').join('')
     + '</select>';
@@ -8322,17 +8332,20 @@ function editarContratoEnTabla(r, c){
     if(terminado) return; terminado = true;
     if(elegido){
       const k = contratos[parseInt(elegido, 10)];
-      if(k){
+      const antesCli = clienteNuevo ? String(valorVisible(row, COL.CUSTOMER) || '').trim() : '';
+      if(clienteNuevo && k && anotarCeldaTabla(row, COL.CUSTOMER, String(clienteNuevo).trim()) === false) elegido = '';   // el cliente no se pudo anotar: tampoco el contrato
+      else if(k){
         const vis = row.map((x, i) => valorVisible(row, i)); vis._sheetRow = row._sheetRow;
         const plan = planCambioContrato(vis, k);
         let n = 0;
         plan.cambios.forEach(ch => { if(esColFormula(ch.col)) return; anotarCambioTabla(row, ch.col, ch.despues, ch.nota); n++; });
         const fila = 'Fila ' + row._sheetRow;
-        _avisoTabla = fila + ': contrato → ' + k.contrato + ' · ' + n + ' valor' + (n === 1 ? '' : 'es') + ' actualizados (en amarillo)';
-        showToast('📑 ' + fila + ': pasó al contrato ' + k.contrato + '. Cambiaron:\n' + plan.cambios.filter(ch => !esColFormula(ch.col)).slice(0, 8).map(ch => '• ' + ch.nombre + ': ' + (ch.antes || '(vacío)') + ' → ' + ch.despues).join('\n')
+        _avisoTabla = fila + ': ' + (clienteNuevo ? 'cliente → ' + clienteNuevo + ', ' : '') + 'contrato → ' + k.contrato + ' · ' + n + ' valor' + (n === 1 ? '' : 'es') + ' actualizados (en amarillo)';
+        showToast('📑 ' + fila + ': ' + (clienteNuevo ? 'pasó al cliente ' + clienteNuevo + (antesCli ? ' (antes ' + antesCli + ')' : '') + ' y ' : 'pasó ') + 'al contrato ' + k.contrato + '. Cambiaron:\n' + plan.cambios.filter(ch => !esColFormula(ch.col)).slice(0, 8).map(ch => '• ' + ch.nombre + ': ' + (ch.antes || '(vacío)') + ' → ' + ch.despues).join('\n')
           + (plan.avisos.length ? '\n⚠ ' + plan.avisos.join('\n⚠ ') : '') + '\nSe guardan solos (Ctrl+Z para deshacer).', plan.avisos.length ? 'warn' : 'info', 12000);
       }
     }
+    if(clienteNuevo && !elegido) showToast('No se cambió el cliente: para pasar la carga a ' + clienteNuevo + ' hay que elegir uno de sus contratos.', 'warn', 8000);
     renderCargas();
     marcarCelda(r, c);
     if(elegido) autoGuardarTabla();
@@ -8341,6 +8354,114 @@ function editarContratoEnTabla(r, c){
   sel.onkeydown = e => { if(e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); fin(''); } };
   sel.onblur = () => fin('');
   if(sel.focus) sel.focus();
+  return true;
+}
+
+// Pedido del usuario (17/12/2026): cambiar el cliente de una carga desde la celda Customer de la tabla, con una lista
+// de los clientes y una barrita para escribir. Los clientes salen SOLO del negocio abierto (sus cargas y sus contratos).
+// Cambiar el cliente OBLIGA a elegir un contrato de ese cliente (pedido 17/12/2026): al elegir el cliente se abre la
+// lista de sus contratos y recien al elegir uno se anotan juntos el cliente, el contrato y todo lo que sale de el
+// (precio, flete, servicios, totales, fecha estimada de cobro); se guarda como cualquier edicion de la tabla (toast +
+// Ctrl+Z). Esc en la lista de contratos cancela todo. Un cliente sin contratos abiertos no se puede poner.
+function clientesDelNegocio(){
+  const m = new Map();
+  const sumar = (nombre, campo) => {
+    const s = String(nombre || '').trim(); if(!s) return;
+    const k = normTar(s); if(!k) return;
+    let e = m.get(k); if(!e){ e = { nombres: new Map(), cargas: 0, contratos: 0 }; m.set(k, e); }
+    e[campo]++; e.nombres.set(s, (e.nombres.get(s) || 0) + (campo === 'cargas' ? 1 : 0));
+  };
+  (allRowsAll || []).forEach(x => sumar(x[COL.CUSTOMER], 'cargas'));
+  (contratos || []).forEach(k => sumar(k.importador, 'contratos'));
+  return [...m.values()].map(e => ({ nombre: [...e.nombres.entries()].sort((a, b) => b[1] - a[1])[0][0], cargas: e.cargas, contratos: e.contratos }))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' }));
+}
+function filtrarClientes(lista, q){
+  const n = normTar(String(q || '').trim());
+  if(!n) return lista.slice();
+  const empiezan = [], contienen = [];
+  lista.forEach(x => { const t = normTar(x.nombre); if(t.startsWith(n)) empiezan.push(x); else if(t.includes(n)) contienen.push(x); });
+  return empiezan.concat(contienen);
+}
+function editarClienteEnTabla(r, c, inicial){
+  const row = _tablaRows[r];
+  if(!row) return false;
+  marcarCelda(r, c);
+  const td = celdaTd(r, c);
+  if(!td) return false;
+  const actual = String(valorVisible(row, c) || '').trim();
+  const todos = clientesDelNegocio();
+  const hayContrato = COL.CONTRACT_CLIENTE !== undefined && COL.CONTRACT_CLIENTE >= 0;
+  td.classList.add('editando');
+  td.innerHTML = '<div class="t-cli"><input class="t-edit" id="t-edit" autocomplete="off" placeholder="Buscar cliente…" aria-label="Cliente">'
+    + '<div class="t-cli-lista" id="t-cli-lista" role="listbox"></div></div>';
+  const inp = document.getElementById('t-edit'), caja = document.getElementById('t-cli-lista');
+  inp.value = inicial !== undefined ? inicial : actual;
+  // La lista va "fija" en la pantalla: la tabla recorta lo que sale de su borde.
+  try{
+    const b = td.getBoundingClientRect && td.getBoundingClientRect();
+    if(b && b.width){
+      const alto = 300, abajo = (window.innerHeight || 800) - b.bottom;
+      caja.style.position = 'fixed'; caja.style.left = Math.max(8, b.left) + 'px';
+      if(abajo < alto && b.top > abajo){ caja.style.bottom = ((window.innerHeight || 800) - b.top + 2) + 'px'; caja.style.top = 'auto'; }
+      else caja.style.top = (b.bottom + 2) + 'px';
+    }
+  }catch(_){}
+  let opciones = [], activo = 0, terminado = false;
+  const pintar = () => {
+    const q = String(inp.value || '').trim();
+    // Con el nombre actual escrito se muestra la lista entera (recien abierta).
+    const lista = (q && normTar(q) !== normTar(actual)) ? filtrarClientes(todos, q) : todos.slice();
+    opciones = lista.map(x => ({ nombre: x.nombre, info: x.cargas + (x.cargas === 1 ? ' carga' : ' cargas') + (x.contratos ? ' · ' + x.contratos + (x.contratos === 1 ? ' contrato' : ' contratos') : (hayContrato ? ' · sin contratos' : '')) }));
+    // Un cliente nuevo no tiene contratos: solo se ofrece si la planilla no tiene columna de contrato.
+    if(!hayContrato && q && !todos.some(x => normTar(x.nombre) === normTar(q))) opciones.push({ nombre: q, info: 'cliente nuevo', nuevo: true });
+    if(activo >= opciones.length) activo = Math.max(0, opciones.length - 1);
+    caja.innerHTML = opciones.length
+      ? opciones.map((o, i) => '<div class="t-cli-op' + (i === activo ? ' act' : '') + (normTar(o.nombre) === normTar(actual) ? ' actual' : '') + '" role="option" data-i="' + i + '">'
+        + '<span>' + (o.nuevo ? 'Usar «' + escH(o.nombre) + '»' : escH(o.nombre)) + (normTar(o.nombre) === normTar(actual) ? ' <em>(el actual)</em>' : '') + '</span><small>' + escH(o.info) + '</small></div>').join('')
+      : '<div class="t-cli-vacio">Escribí el nombre del cliente</div>';
+    const a = caja.querySelector && caja.querySelector('.t-cli-op.act');
+    if(a && a.scrollIntoView) a.scrollIntoView({ block: 'nearest' });
+  };
+  const fin = nombre => {
+    if(terminado) return; terminado = true;
+    const nuevo = nombre == null ? null : String(nombre).trim();
+    if(!nuevo || nuevo === actual){ renderCargas(); marcarCelda(r, c); return; }
+    renderCargas(); marcarCelda(r, c);
+    if(!hayContrato){   // planilla sin columna de contrato: el cliente se cambia solo
+      if(anotarCeldaTabla(row, c, nuevo) !== false){ renderCargas(); marcarCelda(r, c); autoGuardarTabla(); }
+      return;
+    }
+    // Cambiar el cliente obliga a elegir un contrato de ese cliente: los dos se guardan juntos, con todo lo que sale
+    // del contrato (precio, flete, servicios, totales, fecha estimada de cobro). Sin contrato elegido no cambia nada.
+    const cands = (contratos || []).filter(k => normTar(k.importador) === normTar(nuevo));
+    if(!cands.length){
+      showToast('No se cambió el cliente: ' + nuevo + ' no tiene contratos abiertos. Cargá primero su contrato en Contratos y después cambiá el cliente.', 'warn', 9000);
+      return;
+    }
+    const r2 = _tablaRows.indexOf(row);
+    showToast('Fila ' + row._sheetRow + ': elegí el contrato de ' + nuevo + '. El cliente cambia recién cuando elegís el contrato (Esc cancela todo).', 'info', 9000);
+    if(r2 >= 0) setTimeout(() => editarContratoEnTabla(r2, COL.CONTRACT_CLIENTE, nuevo), 0);
+  };
+  caja.onmousedown = e => {   // mousedown y no click: asi el buscador no pierde el foco antes de elegir
+    const t = e.target && e.target.closest ? e.target.closest('.t-cli-op') : null;
+    if(!t) return;
+    e.preventDefault();
+    const o = opciones[parseInt(t.getAttribute('data-i'), 10)];
+    if(o) fin(o.nombre);
+  };
+  inp.oninput = () => { activo = 0; pintar(); };
+  inp.onkeydown = e => {
+    if(e.key === 'ArrowDown'){ e.preventDefault(); activo = Math.min(opciones.length - 1, activo + 1); pintar(); }
+    else if(e.key === 'ArrowUp'){ e.preventDefault(); activo = Math.max(0, activo - 1); pintar(); }
+    else if(e.key === 'Enter' || e.key === 'Tab'){ e.preventDefault(); const o = opciones[activo]; fin(o ? o.nombre : inp.value); }
+    else if(e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); fin(null); }
+  };
+  inp.onblur = () => fin(null);   // salir sin elegir no cambia nada
+  // Recien abierta: marcado el cliente actual, para que flechas/Enter arranquen desde ahi.
+  pintar();
+  if(inicial === undefined){ const i = opciones.findIndex(o => normTar(o.nombre) === normTar(actual)); if(i >= 0){ activo = i; pintar(); } }
+  if(inp.focus){ inp.focus(); if(inicial === undefined && inp.select) inp.select(); }
   return true;
 }
 
@@ -14644,7 +14765,7 @@ function carpTipoPorNombre(nombre, negocio){
   if(/FITO|PHYTO/.test(n)) return 'fito';
   if(/ORIGEN|ORIGIN|\bC\.?O\.?\b/.test(n)) return 'origen';
   if(/JLA|PROTOCOLO|ANALISIS|ANÁLISIS/.test(n)) return 'jla';
-  if(/INSURANCE|SEGURO/.test(n)) return 'seguro';
+  if(/INSURANCE|SEGURO|COBERTURA/.test(n)) return 'seguro';   // 'constancia_cobertura_...pdf' de Integrity (17/12/2026)
   if(/AVISO DE SALIDA/.test(n)) return 'aviso_salida';
   if(/SHIPPING/.test(n)) return 'shipping';
   if(/PROFORMA/.test(n)) return 'proforma';
@@ -19115,6 +19236,7 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
+  { fecha: '17/12/2026', versiones: ['docs-2026-12-17', 'carpetas-2026-12-17'], cambio: 'Documentos y Carpetas: la constancia de cobertura del seguro (Integrity, "constancia_cobertura_...pdf") se reconoce como seguro. Antes se anotaba como BL porque tiene un renglón "Bill of lading / Air waybill / CRT" (pasó con el lote BLS0-260104-AP). Ahora el nombre con "cobertura" y el texto con "Insurance certificate", "The Insurer" o "Insured sum" dicen seguro antes de mirar si dice BL.', control: 'Documentos: una constancia de seguro nueva aparece como Seguro y no como BL; tarjetas Documentos y Carpetas: versiones docs-2026-12-17 y carpetas-2026-12-17' },
   { fecha: '16/12/2026', versiones: ['docs-2026-12-16'], cambio: 'Documentos: lo que queda para revisar se reintenta 7 días contados desde la fecha del mail. Antes se contaban desde la última vez que n8n lo miraba, y como cada reintento reiniciaba el plazo, lo viejo sin carga (BL de otras operaciones, documentos que no se atan a nada) se reintentaba para siempre y ocupaba los 20 lugares de cada vuelta. Además, lo que manda TIBA (otro negocio) y no se ata a ninguna carga de AXT ni de Buzaram queda registrado una sola vez y no se reintenta.', control: 'En DOCUMENTOS, lo "para revisar" con mail de hace más de 7 días deja de cambiar su fecha de proceso (columna C). Las corridas reintentan menos.' },
   { fecha: '15/12/2026', versiones: ['docs-2026-12-15g'], cambio: 'Documentos: cuando llegan varias FC de AXT para la misma fila (una invoice por contenedor, como la pasta de maní de 15914 y 15915), se anotan juntas con coma. Antes se escribían una por una en la misma celda y quedaba solo la última. Si la celda ya tiene la de otro contenedor de esa fila, la nueva se suma (nunca más números que contenedores, y solo si la celda sigue diciendo lo mismo). Las que se pisaron el 15/12 se vuelven a pasar una vez y se completan solas', control: 'Invoice Cliente de las filas 949, 950, 952 y 954 de AXT con todas sus facturas separadas por coma; en la campanita, un aviso por celda' },
   { fecha: '15/12/2026', versiones: ['docs-2026-12-15f'], cambio: 'Documentos: las FC de AXT o de Buzaram que no coinciden con lo pedido (packing, producto, lote, toneladas, precio...) ahora se avisan por mail, en el mismo aviso de los conflictos: a quienes tienen Sí en Aviso_n8n de CONTACTOS, un mail por negocio, cada factura una sola vez. Las que ya estaban registradas así antes no se avisan', control: 'Mail "n8n · Buzaram: 1 factura no coincide con lo pedido" con el control que falló, lo que pedimos y lo que dice la factura' },
