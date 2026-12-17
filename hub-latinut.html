@@ -2983,8 +2983,13 @@ async function avisoClienteBulk(rowIndices){
               + linea('Destino',  (r.puertos.join(', ') || '—') + (r.buques.length ? ' · ' + r.buques.join(', ') : ''))
               + linea('Total',    (r.tns ? r.tns.toLocaleString('es-AR',{maximumFractionDigits:2}) + ' tns' : '—'))
               + linea('Filas',    r.sheetRows.join(', '));
-  // Los avisos al cliente van SIN adjuntos: el AppScript no los pega solo.
-  detalle += '<div style="color:var(--warn);margin-top:6px;">\u26a0 El borrador sale sin adjuntos: acordate de sumar los documentos antes de enviarlo.</div>';
+  // AXT: el aviso lleva los documentos finales (ver envioDocsPlan). Buzaram, por ahora, sin adjuntos.
+  let planDocs = null;
+  if(negocioActivo !== 'buzaram'){
+    if(!_docsListo){ try{ await cargarDocumentos(); }catch(e){ console.warn('Aviso al cliente, documentos:', e); } }
+    if(_docsListo){ planDocs = envioDocsPlan(r.filas); detalle += envioDocsDetalle(planDocs, r.filas); }
+    else detalle += '<div style="color:var(--warn);margin-top:6px;">\u26a0 No pude leer la pestaña ' + HOJA_DOCUMENTOS + ': el borrador sale sin adjuntos. Sumalos a mano.</div>';
+  } else detalle += '<div style="color:var(--warn);margin-top:6px;">\u26a0 El borrador sale sin adjuntos: acordate de sumar los documentos antes de enviarlo.</div>';
   r.avisos.forEach(a => { detalle += '<div style="color:var(--warn);margin-top:6px;">\u26a0 ' + a + '</div>'; });
 
   // Se arma el mail antes de preguntar, asi la confirmacion muestra a quien va a
@@ -3000,9 +3005,15 @@ async function avisoClienteBulk(rowIndices){
     { icono:'📦', okLabel:'Generar aviso', detalle: detalle });
   if(!ok) return;
 
+  let adj = { adjuntos: [], avisos: [] };
+  if(planDocs){
+    adj = await envioDocsAdjuntos(planDocs, r.filas);
+    if(adj.error){ alert(adj.error); return; }
+  }
   showToast('Generando borrador...');
-  const hecho = await createGmailDraftHtml(mail.dest, ccLimpio, mail.asunto, mail.texto, mail.html);
+  const hecho = await createGmailDraftHtml(mail.dest, ccLimpio, mail.asunto, mail.texto, mail.html, adj.adjuntos);
   if(!hecho) return;
+  if(adj.avisos.length) showToast('Borrador creado. Ojo: ' + adj.avisos.join('; '), 'warn', 9000);
 
   await registrarGrupoEmbarque(r.filas);
   // La marca en la planilla la hace el hub, porque el mail ya no pasa por el AppScript.
@@ -3014,6 +3025,7 @@ async function avisoClienteBulk(rowIndices){
       bl:(row[COL.BL]||'').trim(), customer:r.customer,
       accion:'aviso al cliente',
       detalle: r.n + ' carga' + (r.n>1?'s':'') + ' - filas ' + r.sheetRows.join(', ') + ' - lotes: ' + (r.lotes.join(', ')||'—')
+        + (planDocs ? ' - adjuntos: ' + (adj.adjuntos.map(a => a.nombre).join(', ') || 'ninguno') : '')
     });
   }
   await pintarCeldas(sheetRowsDe(r.idx), COL.CLIENTE_ENV, COLOR_NARANJA);
@@ -3074,12 +3086,12 @@ async function bajarAdjuntosFC(lista){
   return { ok, fallan };
 }
 
-// ── Envío de documentos al cliente (pedido del usuario, 17/12/2026) ──
-// Por ahora solo AXT y solo IDI / PIDCO con destino EE.UU. (la prueba que pidió el usuario). Adjunta los documentos FINALES de la pestaña
-// DOCUMENTOS (solo del negocio abierto; un draft no se adjunta): la FC del producto de AXT, BL, certificado de origen, fito e ISF
-// UNIDOS en un solo PDF, y la FC de servicios aparte. Son dos adjuntos. La FC del proveedor NUNCA va (regla fija, con test).
-// Destinatarios: los del envío de documentos de siempre (contactos del cliente en CONTACTOS + operaciones@ + CC_Aviso). Hilo nuevo,
-// queda en borradores. No escribe en la planilla: deja una línea en el LOG por carga.
+// ── Documentos adjuntos del Aviso al cliente (pedido del usuario, 17/12/2026) ──
+// El "Aviso al cliente" de siempre (mismo texto, mismos destinatarios) lleva los documentos FINALES de la pestaña DOCUMENTOS, solo del
+// negocio abierto (un draft no se adjunta). Por ahora solo AXT (Buzaram sigue sin adjuntos).
+//  - IDI / PIDCO a EE.UU.: la FC del producto de AXT, BL, certificado de origen, fito e ISF UNIDOS en un solo PDF, y la FC de servicios aparte (2 adjuntos).
+//  - El resto: cada documento del set de la carga suelto ("todo vomitado ahí", palabras del usuario).
+// La FC del proveedor NUNCA va (regla fija, con test).
 const ENVIO_DOCS_UNIDOS = ['fc_axt', 'bl', 'origen', 'fito', 'isf'];
 const ENVIO_DOCS_APARTE = ['fc_axt_serv'];
 const ENVIO_DOCS_NUNCA = ['fc_proveedor'];
@@ -3088,13 +3100,21 @@ const esClienteIdiPidco = c => /\bIDI\b|\bPIDCO\b|PEANUTS?\s+IMPORT/i.test(Strin
 const esPuertoEEUU = p => { p = String(p || '').toLowerCase(); return DOC_PUERTOS_EEUU.some(x => p.indexOf(x) >= 0); };
 function envioDocsTieneServ(row){ const v = parseSheetNum(row[COL.PRICE_SERV]); return !isNaN(v) && v > 0; }
 // Qué se adjunta y qué falta, por carga. Nunca la FC del proveedor; un draft no cuenta.
-function envioDocsPlan(filas){
-  const unidos = [], aparte = [], faltan = [], soloDraft = [], vistos = new Set();
+// 'unido' si TODAS son de IDI / PIDCO a EE.UU.; si no, cada documento suelto
+function envioDocsModo(filas){
+  return filas.length && filas.every(r => esClienteIdiPidco(r[COL.CUSTOMER]) && esPuertoEEUU(r[COL.PORT])) ? 'unido' : 'sueltos';
+}
+// Qué se adjunta y qué falta, por carga. Nunca la FC del proveedor; un draft no cuenta.
+function envioDocsPlan(filas, modo){
+  modo = modo || envioDocsModo(filas);
+  const unidos = [], aparte = [], sueltos = [], faltan = [], soloDraft = [], vistos = new Set();
   filas.forEach(row => {
     const lote = String(row[COL.LOTS] || '').trim() || ('fila ' + row._sheetRow);
     const docs = docsDeCarga(row).filter(d => d.negocio === negocioActivo && driveIdDeLink(d.drive))
       .map(d => ({ d, k: docTipoEfectivo(d, row) })).filter(x => ENVIO_DOCS_NUNCA.indexOf(x.k) < 0 && x.d.tipo !== 'fc_proveedor');
-    const quiere = ENVIO_DOCS_UNIDOS.map(k => ({ k, dest: unidos })).concat(envioDocsTieneServ(row) ? ENVIO_DOCS_APARTE.map(k => ({ k, dest: aparte })) : []);
+    const quiere = modo === 'unido'
+      ? ENVIO_DOCS_UNIDOS.map(k => ({ k, dest: unidos })).concat(envioDocsTieneServ(row) ? ENVIO_DOCS_APARTE.map(k => ({ k, dest: aparte })) : [])
+      : docsSetDeCarga(row).filter(x => !x.na && ENVIO_DOCS_NUNCA.indexOf(x.k) < 0).map(x => ({ k: x.k, dest: sueltos }));
     quiere.forEach(q => {
       const de = docs.filter(x => x.k === q.k), finales = de.filter(x => x.d.version !== 'draft');
       if(!finales.length){ (de.length ? soloDraft : faltan).push({ lote, tipo: q.k }); return; }
@@ -3108,7 +3128,7 @@ function envioDocsPlan(filas){
   });
   // El PDF unido va en el orden de los documentos (todas las FC, después los BL, ...), no por carga
   unidos.sort((a, b) => ENVIO_DOCS_UNIDOS.indexOf(a.tipo) - ENVIO_DOCS_UNIDOS.indexOf(b.tipo));
-  return { unidos, aparte, faltan, soloDraft };
+  return { modo, unidos, aparte, sueltos, faltan, soloDraft };
 }
 async function bajarArchivosDrive(lista){
   const ok = [], fallan = []; let total = 0;
@@ -3184,90 +3204,47 @@ async function unirArchivosPdf(archivos){
   }
   return { bytes: out.getPageCount() ? await out.save() : null, sueltos };
 }
-function envioDocsMail(filas, customer){
-  const uniq = xs => [...new Set(xs.map(x => String(x || '').trim()).filter(Boolean))];
-  const col = c => uniq(filas.map(r => r[c]));
-  const bls = col(COL.BL), lotes = col(COL.LOTS), conts = col(COL.CONTAINERS), buques = col(COL.VESSEL), puertos = col(COL.PORT);
-  const etas = uniq(filas.map(r => fmtDate(r[COL.ETA]))), inv = col(COL.INVOICE_CLIENTE), invS = col(COL.INVOICE_FC_SERV);
-  const lineas = [
-    ['Lot(s)', lotes], ['BL', bls], ['Container(s)', conts], ['Vessel', buques], ['Port of destination', puertos], ['ETA', etas],
-    ['Invoice', inv], ['Services invoice', invS]
-  ].filter(x => x[1].length).map(x => x[0] + ': ' + x[1].join(', '));
-  const asunto = 'Shipping documents - ' + customer + (bls.length ? ' - BL ' + bls.join(' / ') : '');
-  const texto = getGreeting('en', customer) + ',\n\nPlease find attached the shipping documents for the following shipment' + (filas.length > 1 ? 's' : '') + ':\n\n'
-    + lineas.join('\n') + '\n\nKindly acknowledge receipt.' + (getSalutation('en') ? '\n\n' + getSalutation('en') : '');
-  const html = texto.split('\n').map(l => escaparHtml(l)).join('<br>');
-  const nombrePdf = 'Shipping documents' + (bls.length ? ' BL ' + bls.join('-') : ' ' + lotes.join('-')) + '.pdf';
-  return { asunto, texto, html, nombrePdf: nombrePdf.replace(/[\\/:*?"<>|]+/g, '-') };
+function envioDocsNombrePdf(filas){
+  const uniq = c => [...new Set(filas.map(r => String(r[c] || '').trim()).filter(Boolean))];
+  const bls = uniq(COL.BL), lotes = uniq(COL.LOTS);
+  return ('Shipping documents' + (bls.length ? ' BL ' + bls.join('-') : ' ' + lotes.join('-')) + '.pdf').replace(/[\\/:*?"<>|]+/g, '-');
 }
-async function envioDocsBulk(rowIndices){
-  if(!rowIndices || !rowIndices.length) return;
-  if(negocioActivo === 'buzaram'){ showToast('El envío de documentos por ahora es solo de AXT.', 'info'); return; }
-  const filas = rowIndices.map(i => filaPorIdx(i)).filter(Boolean);
-  if(filas.length !== rowIndices.length || filas.some(r => !r._sheetRow)){ alert('No se pudieron determinar todas las filas.'); return; }
-  const clientes = [...new Set(filas.map(r => String(r[COL.CUSTOMER] || '').trim().toUpperCase()))];
-  if(clientes.length > 1){ alert('Las cargas tienen que ser del mismo cliente: ' + clientes.join(', ') + '.'); return; }
-  const customer = String(filas[0][COL.CUSTOMER] || '').trim();
-  if(!esClienteIdiPidco(customer)){ alert('El envío de documentos por ahora es solo para IDI / PIDCO (la prueba). ' + (customer || 'Esta carga') + ' todavía no.'); return; }
-  const noEEUU = filas.filter(r => !esPuertoEEUU(r[COL.PORT]));
-  if(noEEUU.length){ alert('Solo cargas a EE.UU.: ' + noEEUU.map(r => 'fila ' + r._sheetRow + ' va a ' + (String(r[COL.PORT] || '').trim() || 'sin puerto')).join(', ') + '.'); return; }
-  if(!_docsListo){ try{ await cargarDocumentos(); }catch(e){ console.warn('Envío de documentos:', e); } }
-  if(!_docsListo){ alert('No pude leer la pestaña ' + HOJA_DOCUMENTOS + ': no se armó nada.'); return; }
-
-  const plan = envioDocsPlan(filas);
-  const mail = envioDocsMail(filas, customer);
-  const ci = getContactsForEmpresa(customer);
-  const to = ci.to || '';
-  const cc = sanitizarCC([...new Set([...(ci.cc || '').split(','), ...getReciprocaCC().split(','), ...ccAvisoHoja()].map(e => String(e).trim()).filter(Boolean))].join(', '));
+// Lo que muestra la confirmación del aviso
+function envioDocsDetalle(plan, filas){
   const nom = k => DOC_TIPOS[k] || k;
-  const linea = (k, v) => '<div><span style="color:var(--text3);">' + k + ':</span> ' + v + '</div>';
-  let det = linea('Cliente', '<b>' + escaparHtml(customer) + '</b>')
-    + linea('Lotes', escaparHtml(filas.map(r => String(r[COL.LOTS] || '').trim() || 'fila ' + r._sheetRow).join(', ')))
-    + linea('Filas', filas.map(r => r._sheetRow).join(', '));
-  det += '<div style="margin-top:8px;"><span style="color:var(--text3);">Adjuntos:</span></div>'
-    + (plan.unidos.length ? '<div>📎 <b>' + escaparHtml(mail.nombrePdf) + '</b> · un solo PDF con:<div style="margin-left:18px;color:var(--text2);">'
-        + plan.unidos.map(a => escaparHtml(nom(a.tipo) + ' · ' + a.nombre)).join('<br>') + '</div></div>' : '<div style="color:var(--warn);">Nada para el PDF unido.</div>')
-    + plan.aparte.map(a => '<div>📎 <b>' + escaparHtml(a.nombre) + '</b> · FC de servicios, aparte</div>').join('');
-  if(plan.faltan.length) det += '<div style="color:var(--warn);margin-top:6px;">⚠ No están en Documentos: ' + escaparHtml(plan.faltan.map(f => nom(f.tipo) + ' de ' + f.lote).join(', ')) + '.</div>';
-  if(plan.soloDraft.length) det += '<div style="color:var(--warn);margin-top:6px;">⚠ Solo hay draft (no se adjunta): ' + escaparHtml(plan.soloDraft.map(f => nom(f.tipo) + ' de ' + f.lote).join(', ')) + '.</div>';
-  if(plan.faltan.length || plan.soloDraft.length) det += '<div style="color:var(--text3);">Podés armarlo igual y sumarlo a mano, o esperar a que llegue.</div>';
-  det += '<div style="margin-top:6px;"><span style="color:var(--text3);">Nunca va:</span> FC del proveedor</div>'
-    + linea('Para', escaparHtml(to || '— (no hay contacto de ' + customer + ' en CONTACTOS)'))
-    + linea('CC', escaparHtml(cc || '—'));
-  if(!plan.unidos.length && !plan.aparte.length){ showToast('No hay documentos finales de estas cargas en Documentos: no se armó nada.', 'warn', 7000); return; }
-  const ok = await showConfirm('Envío de documentos · ' + filas.length + ' carga' + (filas.length > 1 ? 's' : ''),
-    'Se crea un borrador en tu Gmail (hilo nuevo) con los documentos finales. No sale hasta que lo mandes vos. No se escribe nada en la planilla.',
-    { icono: '📤', okLabel: 'Crear borrador', detalle: det });
-  if(!ok) return;
-
+  let h = '<div style="margin-top:6px;"><span style="color:var(--text3);">Adjuntos:</span></div>';
+  if(plan.unidos.length) h += '<div>📎 <b>' + escaparHtml(envioDocsNombrePdf(filas)) + '</b> · un solo PDF con:<div style="margin-left:18px;color:var(--text2);">'
+    + plan.unidos.map(a => escaparHtml(nom(a.tipo) + ' · ' + a.nombre)).join('<br>') + '</div></div>';
+  h += plan.aparte.map(a => '<div>📎 <b>' + escaparHtml(a.nombre) + '</b> · FC de servicios, aparte</div>').join('');
+  h += plan.sueltos.map(a => '<div>📎 ' + escaparHtml(a.nombre) + ' <span style="color:var(--text3);">· ' + escaparHtml(nom(a.tipo)) + '</span></div>').join('');
+  if(!plan.unidos.length && !plan.aparte.length && !plan.sueltos.length) h += '<div style="color:var(--warn);">ninguno: no hay documentos finales en Documentos.</div>';
+  if(plan.faltan.length) h += '<div style="color:var(--warn);margin-top:6px;">⚠ No están en Documentos: ' + escaparHtml(plan.faltan.map(f => nom(f.tipo) + ' de ' + f.lote).join(', ')) + '.</div>';
+  if(plan.soloDraft.length) h += '<div style="color:var(--warn);margin-top:6px;">⚠ Solo hay draft (no se adjunta): ' + escaparHtml(plan.soloDraft.map(f => nom(f.tipo) + ' de ' + f.lote).join(', ')) + '.</div>';
+  if(plan.faltan.length || plan.soloDraft.length) h += '<div style="color:var(--text3);">Podés generarlo igual y sumarlo a mano, o esperar a que llegue.</div>';
+  h += '<div style="margin-top:6px;"><span style="color:var(--text3);">Nunca va:</span> FC del proveedor</div>';
+  return h;
+}
+// Baja, pasa los Word a PDF y une (si corresponde). Devuelve { adjuntos, avisos } o { error } (pasa el tope, no se pudo unir...).
+async function envioDocsAdjuntos(plan, filas){
+  const todos = plan.unidos.concat(plan.aparte, plan.sueltos);
+  if(!todos.length) return { adjuntos: [], avisos: [] };
   showToast('Bajando los documentos de Drive...');
-  const baj = await bajarArchivosDrive(plan.unidos.concat(plan.aparte));
-  if(baj.total > ENVIO_DOCS_MAX_MB * 1048576){
-    alert('Los documentos pesan ' + (baj.total / 1048576).toFixed(1) + ' MB y pasan el tope de ' + ENVIO_DOCS_MAX_MB + ' MB del mail. No se armó el borrador: mandalos a mano o achicá los PDFs.');
-    return;
-  }
+  const baj = await bajarArchivosDrive(todos);
+  if(baj.total > ENVIO_DOCS_MAX_MB * 1048576)
+    return { error: 'Los documentos pesan ' + (baj.total / 1048576).toFixed(1) + ' MB y pasan el tope de ' + ENVIO_DOCS_MAX_MB + ' MB del mail. No se generó el borrador ni se marcó nada: mandalos a mano o achicá los PDFs.' };
   const adjuntos = [], avisos = baj.fallan.map(f => 'no pude bajar ' + f);
   if(baj.ok.some(esWord)) showToast('Pasando a PDF los documentos que vinieron en Word...');
   const archivos = await wordsAPdf(baj.ok, avisos);
-  const paraUnir = archivos.filter(a => ENVIO_DOCS_UNIDOS.indexOf(a.tipo) >= 0), servs = archivos.filter(a => ENVIO_DOCS_APARTE.indexOf(a.tipo) >= 0);
+  const paraUnir = archivos.filter(a => plan.unidos.some(u => u.id === a.id));
   if(paraUnir.length){
     let u;
     try{ u = await unirArchivosPdf(paraUnir); }
-    catch(e){ alert('No pude unir los PDFs (' + (e.message || e) + '). No se armó el borrador.'); return; }
-    if(u.bytes) adjuntos.push({ nombre: mail.nombrePdf, mime: 'application/pdf', b64: bufABase64(u.bytes) });
+    catch(e){ return { error: 'No pude unir los PDFs (' + (e.message || e) + '). No se generó el borrador ni se marcó nada.' }; }
+    if(u.bytes) adjuntos.push({ nombre: envioDocsNombrePdf(filas), mime: 'application/pdf', b64: bufABase64(u.bytes) });
     u.sueltos.forEach(a => { adjuntos.push({ nombre: a.nombre, mime: a.mime, b64: bufABase64(a.buf) }); avisos.push(a.nombre + ' no se pudo unir: va suelto'); });
   }
-  servs.forEach(a => adjuntos.push({ nombre: a.nombre, mime: a.mime, b64: bufABase64(a.buf) }));
-  if(!adjuntos.length){ alert('No pude bajar ningún documento de Drive: ' + baj.fallan.join(', ') + '. No se armó el borrador.'); return; }
-  const hecho = await createGmailDraftHtml(to, cc, mail.asunto, mail.texto, mail.html, adjuntos);
-  if(!hecho) return;
-  for(const row of filas){
-    await appendLog({ fc: String(row[COL.INVOICE_CLIENTE] || '').trim(), fcServ: String(row[COL.INVOICE_FC_SERV] || '').trim(), bl: String(row[COL.BL] || '').trim(), customer,
-      accion: 'envío de documentos', detalle: 'borrador - filas ' + filas.map(r => r._sheetRow).join(', ') + ' - adjuntos: ' + adjuntos.map(a => a.nombre).join(', ')
-        + (plan.faltan.length || plan.soloDraft.length ? ' - faltaban: ' + plan.faltan.concat(plan.soloDraft).map(f => nom(f.tipo) + ' de ' + f.lote).join(', ') : '') }).catch(() => {});
-  }
-  showToast(avisos.length ? '✓ Borrador creado. Ojo: ' + avisos.join('; ') : '✓ Borrador creado en tu Gmail con ' + adjuntos.length + ' adjunto' + (adjuntos.length > 1 ? 's' : ''), avisos.length ? 'warn' : 'ok', avisos.length ? 9000 : 4000);
-  try{ await loadLog(); }catch(e){}
+  archivos.filter(a => !plan.unidos.some(u => u.id === a.id)).forEach(a => adjuntos.push({ nombre: a.nombre, mime: a.mime, b64: bufABase64(a.buf) }));
+  return { adjuntos, avisos };
 }
 
 async function solicitarFCBulk(rowIndices){
@@ -7240,7 +7217,6 @@ function _renderCargasCuerpo(showAll, sort){
       + btnBarra('requestBulkFC()', '📄 Solicitud FC (' + n + ')', 'var(--accent)')
       + btnBarra('bulkAvisoCliente()', '📦 Aviso al cliente', '#f7941d')
       + btnBarra('bulkLiberacion()', '🚢 Liberación', '#2e7d32', true)
-      + (negocioActivo !== 'buzaram' ? btnBarra('bulkEnvioDocs()', '📤 Envío de documentos', '#5b4bb7', true) : '')
       + '<button onclick="limpiarSelFC()" style="padding:8px 14px;border-radius:20px;border:1px solid var(--border2);background:var(--bg2);color:var(--text3);font-size:13px;font-family:var(--font);cursor:pointer;white-space:nowrap;">Limpiar</button>';
   };
 
@@ -7281,10 +7257,6 @@ function _renderCargasCuerpo(showAll, sort){
   window.bulkAvisoCliente = function(){
     if(!window._fcSelectedRows.size) return;
     avisoClienteBulk(window._selFCaGlobal());
-  };
-  window.bulkEnvioDocs = function(){
-    if(!window._fcSelectedRows.size) return;
-    envioDocsBulk(window._selFCaGlobal());
   };
   window.bulkLiberacion = function(){
     if(!window._fcSelectedRows.size) return;
