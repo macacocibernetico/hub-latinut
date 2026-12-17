@@ -452,6 +452,8 @@ body.tabla-full-on{overflow:hidden;}
 .lt-duda{display:inline-flex;gap:4px;align-items:center;white-space:nowrap;}
 .t-grid td.t-marca,.t-grid tbody tr td.t-marca{background:#ffb347;color:#3d2400;font-weight:700;}
 .t-grid td.t-marca::before{content:'\2709';font-size:12px;margin-right:4px;}
+.t-grid tbody tr td.t-duda-vit{background:#ffd6ad;color:#6b3a00;font-weight:700;}
+.t-grid tbody tr td.t-duda-vit::before{content:'V?';display:inline-block;padding:0 4px;height:14px;border-radius:7px;background:#6b3a00;color:#fff;font-size:10px;line-height:14px;text-align:center;margin-right:5px;font-weight:700;}
 .t-grid tbody tr td.t-duda::before{content:'?';display:inline-block;width:14px;height:14px;border-radius:50%;background:#3b1f78;color:#fff;font-size:11px;line-height:14px;text-align:center;margin-right:5px;font-weight:700;}
 .t-grid td.editando{padding:0;overflow:visible;}
 .t-cli{position:relative;}
@@ -1738,6 +1740,7 @@ body.mc-hay:not(.sin-google) .mobile-toggle::after{content:'';position:absolute;
 .tabla-cargas .t-grid tbody tr.vista td{background:#dcf2d8;}
 .tabla-cargas .t-grid tbody tr td.t-pint{background:var(--pin);color:#1f2933;}
 .tabla-cargas .t-grid tbody tr td.t-duda{background:#d9c9f7;color:#3b1f78;}
+.tabla-cargas .t-grid tbody tr td.t-duda-vit{background:#ffd6ad;color:#6b3a00;}
 .tabla-cargas .t-grid tbody tr td.t-marca{background:#ffb347;color:#3d2400;}
 
 .tabla-filtro-pop{max-height:calc(100vh - 16px);overflow:auto;}
@@ -5466,7 +5469,8 @@ function esNaranjaFondo(c){
 }
 function recordarFondos(sheetRows, col, bg){
   if(col === COL.PRODUCT){
-    (sheetRows || []).filter(Boolean).forEach(f => { if(esVioletaFondo(bg)) _duda.add(f); else _duda.delete(f); });
+    (sheetRows || []).filter(Boolean).forEach(f => { if(esVioletaFondo(bg)) _duda.add(f); else _duda.delete(f);
+      if(esDuraznoFondo(bg)) _dudaVit.add(f); else _dudaVit.delete(f); });
     return;
   }
   (sheetRows || []).filter(Boolean).forEach(f => {
@@ -5486,12 +5490,13 @@ async function cargarFondos(){
   if(!r || !r.ok) return;
   const j = await r.json();
   const data = ((j.sheets || [])[0] || {}).data || [];
-  const nuevo = {}, dudas = new Set();
+  const nuevo = {}, dudas = new Set(), dudasVit = new Set();
   data.forEach((bloque, k) => {
     (bloque.rowData || []).forEach((rd, i) => {
       const bg = (((rd.values || [])[0] || {}).effectiveFormat || {}).backgroundColor;
       if(cols[k] === COL.PRODUCT){
         if(esVioletaFondo(bg)) dudas.add((bloque.startRow || 3) + i + 1);
+        else if(esDuraznoFondo(bg)) dudasVit.add((bloque.startRow || 3) + i + 1);
       } else if(esNaranjaFondo(bg)){
         const fila = (bloque.startRow || 3) + i + 1;
         (nuevo[fila] = nuevo[fila] || new Set()).add(cols[k]);
@@ -5500,6 +5505,7 @@ async function cargarFondos(){
   });
   _fondos = nuevo;
   _duda = dudas;
+  _dudaVit = dudasVit;
 }
 // ─── COLORES PARA MARCAR CELDAS ──────────────────────────────────────────────
 // El usuario pinta las celdas que quiera de la tabla con una paleta chica; el color se guarda
@@ -5561,7 +5567,7 @@ async function aplicarColor(id){
   for(let r = g.r1; r <= g.r2; r++) for(let k = g.k1; k <= g.k2; k++){
     const row = _tablaRows[r], c = _tablaCols[k];
     if(!row || row._grupo) continue;   // la fila juntada no es una fila de la planilla: se pinta en el reparto
-    if(celdaMarcada(row, c) || (c === COL.PRODUCT && enDudaNOP(row))){ respetadas++; continue; }
+    if(celdaMarcada(row, c) || (c === COL.PRODUCT && (enDudaNOP(row) || enDudaVit(row)))){ respetadas++; continue; }
     if(!pal && !colorDeCelda(row, c)) continue;   // sacar color: solo donde hay uno
     celdas.push({ r, c, fila: row._sheetRow });
   }
@@ -7843,6 +7849,10 @@ function repartirFleteGrupo(g, c, v, nota){
 // Toda edición que sale de la grilla pasa por acá. Una fila juntada escribe en sus filas reales; las demás, como siempre.
 function anotarCeldaTabla(row, c, v, nota, silencioso){
   const g = row && row._grupo;
+  if(row && (c === COL.PRODUCT || c === COL.LOTS) && c >= 0){
+    const choque = (g || [row]).map(r => choqueLoteVitaminas(c === COL.PRODUCT ? v : valorVisible(r, COL.PRODUCT), c === COL.LOTS ? v : valorVisible(r, COL.LOTS))).find(Boolean);
+    if(choque){ showToast('No se cambió: ' + choque, 'warn', 9000); return false; }
+  }
   if(g){
     if(!celdaEditableJuntada(c)){ avisoParteTabla(g, c, silencioso); return false; }
     // Si las filas tienen valores distintos, la juntada muestra "A / B". Confirmar esa celda sin cambiarla (Enter, pegar, rellenar)
@@ -7996,7 +8006,7 @@ function filaTablaHtml(row, r, ctx){
       const fija = kk < TABLA_FIJAS;
       const tmI = totMalCelda(row, c);   // total que no cierra con las Tns de esta fila
       const pfI = c === COL.FECHA_PAGO_FWD ? pfInfoCelda(row) : null;   // de donde sale la fecha de pago al forwarder (hover)
-      return `<td data-r="${r}" data-c="${c}" class="${fija ? 'fija' : ''}${kk === TABLA_FIJAS - 1 ? ' fija-ult' : ''}${parteDe && colCompartida(c) ? ' t-comp' : ''}${p ? ' chg' : ''}${esColFormula(c) ? ' formula' : ''}${celdaMarcada(row, c) ? ' t-marca' : ''}${(c === COL.PRODUCT && enDudaNOP(row)) ? ' t-duda' : ''}${comAbiertosCelda(row, c).length ? ' t-com' : ''}${colorDeCelda(row, c) ? ' t-pint' : ''}${pfI && pfI.dif ? ' t-pf-dif' : ''}${tmI ? ' t-tot-mal' : ''}" style="${colorDeCelda(row, c) ? '--pin:' + hexColor(colorPaleta(colorDeCelda(row, c)).rgb) + ';' : ''}${fija ? 'left:' + left[c] + 'px;' : ''}max-width:${anchos[c]}px;" title="${pfI ? esc(pfI.tip) : tmI ? esc('⚠ ' + tmI.tip) : esc(v)}${p ? ' · antes: ' + esc(p.antes || '(vacío)') + (p.nota ? ' · ' + esc(p.nota) : '') : ''}"${corte[c] ? ' data-corte="1"' : ''}>${parteDe && colCompartida(c) ? '' : esc(v) + extra}</td>`;
+      return `<td data-r="${r}" data-c="${c}" class="${fija ? 'fija' : ''}${kk === TABLA_FIJAS - 1 ? ' fija-ult' : ''}${parteDe && colCompartida(c) ? ' t-comp' : ''}${p ? ' chg' : ''}${esColFormula(c) ? ' formula' : ''}${celdaMarcada(row, c) ? ' t-marca' : ''}${(c === COL.PRODUCT && enDudaNOP(row)) ? ' t-duda' : ''}${(c === COL.PRODUCT && enDudaVit(row)) ? ' t-duda-vit' : ''}${comAbiertosCelda(row, c).length ? ' t-com' : ''}${colorDeCelda(row, c) ? ' t-pint' : ''}${pfI && pfI.dif ? ' t-pf-dif' : ''}${tmI ? ' t-tot-mal' : ''}" style="${colorDeCelda(row, c) ? '--pin:' + hexColor(colorPaleta(colorDeCelda(row, c)).rgb) + ';' : ''}${fija ? 'left:' + left[c] + 'px;' : ''}max-width:${anchos[c]}px;" title="${pfI ? esc(pfI.tip) : tmI ? esc('⚠ ' + tmI.tip) : esc(v)}${p ? ' · antes: ' + esc(p.antes || '(vacío)') + (p.nota ? ' · ' + esc(p.nota) : '') : ''}"${corte[c] ? ' data-corte="1"' : ''}>${parteDe && colCompartida(c) ? '' : esc(v) + extra}</td>`;
     }).join('');
     return `<tr id="fc-tr-${localIdx}" class="${sel ? 'sel' : ''}${filaVista(row) ? ' vista' : ''}${parteDe ? ' t-parte' + (parteDe[parteDe.length - 1] === row ? ' t-parte-ult' : '') : ''}">
       <td class="t-num" role="button" aria-label="Marcar o desmarcar la fila ${row._sheetRow || ''} como vista" title="Clic para marcar / desmarcar la fila como vista" onclick="toggleFilaVista(${localIdx},event)">${parteDe ? '<span class="t-tree" aria-hidden="true">' + (parteDe[parteDe.length - 1] === row ? '└' : '├') + '</span>' : ''}${row._sheetRow || ''}</td>
@@ -8133,6 +8143,12 @@ function filasProductoSeleccionadas(){
   }
   return out;
 }
+function accionVitSeleccion(que){
+  const idxs = filasProductoSeleccionadas();
+  if(!idxs.length) return;
+  if(que === 'duda') marcarDudaVit(idxs, true);
+  else resolverVitaminas(idxs, que === 'con');
+}
 function accionNOPSeleccion(que){
   const idxs = filasProductoSeleccionadas();
   if(!idxs.length) return;
@@ -8215,7 +8231,12 @@ function pintarRango(){
       '<button onclick="accionNOPSeleccion(\'duda\')" title="Deja el Producto en violeta hasta saber si es NOP o convencional">❓ En duda</button>' +
       '<button onclick="accionNOPSeleccion(\'nop\')" title="Es NOP: cambia producto, contrato y precios">✓ Es NOP</button>' +
       '<button onclick="accionNOPSeleccion(\'comun\')" title="Es convencional: cambia producto, contrato y precios">✓ Es convencional</button>' +
-      '<button onclick="accionNOPSeleccion(\'quitar\')" title="Saca el violeta sin cambiar nada más">Quitar duda</button></span>'
+      (filasP.every(i => esPastaProducto((filaPorIdx(i) || [])[COL.PRODUCT]))
+        ? '<button onclick="accionVitSeleccion(\'duda\')" title="Deja el Producto en durazno hasta saber si la pasta lleva vitaminas">❓ ¿Vitaminas?</button>' +
+          '<button onclick="accionVitSeleccion(\'con\')" title="Lleva vitaminas: cambia el producto y te hace elegir el contrato (precio, flete, totales)">✓ Con vitaminas</button>' +
+          '<button onclick="accionVitSeleccion(\'sin\')" title="No lleva vitaminas: cambia el producto y te hace elegir el contrato (precio, flete, totales)">✓ Sin vitaminas</button>'
+        : '') +
+      '<button onclick="accionNOPSeleccion(\'quitar\')" title="Saca la marca de duda (violeta o durazno) sin cambiar nada más">Quitar duda</button></span>'
     : '');
   if(!st){
     if(bar) bar.innerHTML = '<span class="t-stats-h">Seleccioná varias celdas (arrastrá o Shift + clic) para ver suma, promedio y más</span>' + botones;
@@ -9049,6 +9070,7 @@ const AYUDA_SECCIONES = [
     [['Pintar:'], '<span class="ayuda-sw" style="background:#ffe14d"></span><span class="ayuda-sw" style="background:#b8e0b8"></span><span class="ayuda-sw" style="background:#9fe3ea"></span><span class="ayuda-sw" style="background:#fac2db"></span><span class="ayuda-sw" style="background:#d1d1d1"></span><span class="ayuda-sw" style="background:#f59e9e"></span>Elegís celdas y tocás un color: se pinta en la planilla. <b>✕ Sin color</b> lo saca'],
     [['Naranja ✉'], '<span class="ayuda-sw" style="background:#ffb347"></span>Marca vieja de algo que el hub envió (FC, aviso, telex). Ahora el hub ya no pinta naranja: lo último que hizo se ve en “Cambios recientes”, arriba de la tabla'],
     [['Violeta ?'], '<span class="ayuda-sw" style="background:#d9c9f7"></span>Producto en duda (¿es NOP?). Con celdas de Producto elegidas: En duda / Es NOP / Es convencional'],
+    [['Durazno V?'], '<span class="ayuda-sw" style="background:#ffd6ad"></span>Pasta de maní en duda (¿lleva vitaminas?). Con celdas de Producto de pasta elegidas: ¿Vitaminas? / Con vitaminas / Sin vitaminas (te hace elegir el contrato)'],
     [['—'], 'El naranja y el violeta no se pisan con la paleta de colores'] ] },
   { titulo: 'Comentarios', filas: [
     [['Ctrl', '+ Alt', '+ M'], 'Abrir los comentarios de la celda (o el botón 💬 de abajo)'],
@@ -9476,6 +9498,8 @@ async function submitNuevaCarga(){
   const d = getFormValues('nc');
   const falta = camposFaltantes('nc');
   if(falta.length){ alert('Faltan datos obligatorios: ' + falta.join(', ') + '.'); return; }
+  const choqueVit = choqueLoteVitaminas(d.product, d.lots);
+  if(choqueVit){ alert('No se guardó: ' + choqueVit); return; }
   const ok0 = await showConfirm(
     'Agregar la carga a la planilla',
     'Se inserta una fila nueva al final de la planilla de ' + getNegocioConfig().label + '. Las columnas que en la planilla son fórmula (totales, fechas de pago estimada, etc.) se copian de la fila anterior.',
@@ -9508,6 +9532,8 @@ async function submitEditCarga(rowIdx){
   const d = getFormValues('ec');
   const falta = camposFaltantes('ec');
   if(falta.length){ alert('Faltan datos obligatorios: ' + falta.join(', ') + '.'); return; }
+  const choqueVit = choqueLoteVitaminas(d.product, d.lots);
+  if(choqueVit){ alert('No se guardó: ' + choqueVit); return; }
   const row = filaPorIdx(rowIdx);
   const sheetRow = row._sheetRow;
   if(!sheetRow){ alert('Error: no se pudo determinar la fila.'); return; }
@@ -16868,9 +16894,9 @@ async function marcarDudaNOP(idxs, poner){
   if(!idxs.length){ showToast('Tildá primero las cargas', 'info'); return; }
   if(!accessToken){ alert('Conectate con Google primero para escribir en la planilla.'); return; }
   const filas = sheetRowsDe(idxs);
-  const ok = await showConfirm(poner ? 'Marcar en duda si es NOP' : 'Sacar la duda de NOP',
+  const ok = await showConfirm(poner ? 'Marcar en duda si es NOP' : 'Sacar la duda',
     poner ? 'La celda de Producto queda en violeta en la planilla, hasta que resuelvas si es NOP o común.'
-          : 'La celda de Producto vuelve a blanco.',
+          : 'La celda de Producto vuelve a blanco (se saca la duda de NOP o de vitaminas).',
     { icono: '❓', okLabel: poner ? 'Marcar en duda' : 'Sacar la marca',
       detalle: idxs.map(i => { const r = filaPorIdx(i); return '<div>• Fila ' + r._sheetRow + ' · ' + ((r[COL.CUSTOMER]||'').trim() || '—') + ' · ' + ((r[COL.PRODUCT]||'').trim() || '—') + '</div>'; }).join('') });
   if(!ok) return;
@@ -16974,6 +17000,163 @@ async function resolverNOP(idxs, aNOP){
   await loadData();
   if(saltadas.length) alert('Quedaron sin cambiar:\n' + saltadas.join('\n'));
   showToast('✓ ' + hechas + ' carga' + (hechas === 1 ? '' : 's') + ' pasada' + (hechas === 1 ? '' : 's') + (aNOP ? ' a NOP' : ' a común') + (recalcula.size ? '. ' + [...recalcula].join(', ') + ' se recalcula' + (recalcula.size > 1 ? 'n' : '') + ' sola' + (recalcula.size > 1 ? 's' : '') + ' en la planilla (tienen fórmula)' : ''), hechas ? 'ok' : 'err', recalcula.size ? 7000 : undefined);
+}
+
+// ─── PASTA DE MANI: EN DUDA SI LLEVA VITAMINAS ───────────────────────────────
+// Pedido del usuario (17/12/2026): ademas de la duda NOP, la pasta de mani puede quedar en duda de si es
+// "with vitamins". Se marca la celda de Producto en DURAZNO (otro color que la duda NOP, que es violeta) y al
+// resolver cambia el producto y OBLIGA a elegir un contrato del cliente para el producto nuevo: de ese contrato
+// salen precio, flete, servicios, totales y fecha estimada de cobro (planCambioContrato). Sin contrato elegido
+// no cambia nada; si el cliente no tiene contrato de ese producto, tampoco (hay que cargarlo primero).
+const COLOR_DURAZNO = {red:1, green:0.84, blue:0.68};
+function esDuraznoFondo(c){
+  return !!c && (c.red || 0) > 0.95 && Math.abs((c.green || 0) - 0.84) < 0.05 && Math.abs((c.blue || 0) - 0.68) < 0.05;
+}
+let _dudaVit = new Set();   // filas de la planilla con la pasta en duda de vitaminas
+function enDudaVit(row){ return !!row && _dudaVit.has(row._sheetRow); }
+function esPastaProducto(p){ return /\b(PASTE|PASTA)\b/i.test((p || '').toString()); }
+function productoConVit(p){
+  p = (p || '').toString().trim();
+  if(/with\s+vitamins?/i.test(p)) return p;
+  return /peanut\s+paste/i.test(p) ? p.replace(/(peanut\s+paste)/i, '$1 with vitamins') : (p + ' with vitamins').trim();
+}
+// El lote de la pasta dice si lleva vitaminas (pedido del usuario 17/12/2026): la letra antes del guion es V (PA1V-0147)
+// = con vitaminas; B (PA1B-0150) = sin vitaminas. Si hay lotes de los dos tipos no se decide (devuelve 'mixto').
+function vitPorLotes(lotes){
+  const ms = [...String(lotes || '').toUpperCase().matchAll(/\b(PA[A-Z0-9]*?([VB]))-\d{3,}/g)];
+  if(!ms.length) return { v: '', lote: '' };
+  const con = ms.find(m => m[2] === 'V'), sin = ms.find(m => m[2] === 'B');
+  if(con && sin) return { v: 'mixto', lote: con[0] + ' y ' + sin[0] };
+  return con ? { v: 'con', lote: con[0] } : { v: 'sin', lote: sin[0] };
+}
+// Texto del problema si el producto no va con el lote; '' si esta bien (o no es pasta, o el lote no dice nada).
+function choqueLoteVitaminas(producto, lotes){
+  if(!esPastaProducto(producto)) return '';
+  const r = vitPorLotes(lotes), conVit = /with\s+vitamins?/i.test(String(producto || ''));
+  if(r.v === 'con' && !conVit) return 'El lote ' + r.lote + ' es de pasta CON vitaminas (lleva V): el producto tiene que ser "' + productoConVit(producto) + '", no "' + String(producto).trim() + '".';
+  if(r.v === 'sin' && conVit) return 'El lote ' + r.lote + ' es de pasta SIN vitaminas (lleva B): el producto tiene que ser "' + productoSinVit(producto) + '", no "' + String(producto).trim() + '".';
+  return '';
+}
+function productoSinVit(p){ return (p || '').toString().replace(/\s*with\s+vitamins?/ig, '').replace(/\s+/g, ' ').trim(); }
+
+async function marcarDudaVit(idxs, poner){
+  idxs = (idxs || []).filter(i => filaPorIdx(i));
+  if(!idxs.length){ showToast('Tildá primero las cargas', 'info'); return; }
+  const noPasta = idxs.filter(i => !esPastaProducto(filaPorIdx(i)[COL.PRODUCT]));
+  if(noPasta.length){ showToast('La duda de vitaminas es solo para la pasta de maní: ' + noPasta.map(i => 'fila ' + filaPorIdx(i)._sheetRow).join(', ') + ' no es pasta.', 'info'); return; }
+  const yaDice = idxs.map(i => filaPorIdx(i)).map(r => { const x = vitPorLotes(r[COL.LOTS]); return (x.v === 'con' || x.v === 'sin') ? 'fila ' + r._sheetRow + ': el lote ' + x.lote + ' ya dice que es ' + x.v + ' vitaminas' : ''; }).filter(Boolean);
+  if(yaDice.length){ showToast('No hace falta la duda: ' + yaDice.join('; ') + ' (V = con, B = sin).', 'info', 8000); return; }
+  if(!accessToken){ alert('Conectate con Google primero para escribir en la planilla.'); return; }
+  const filas = sheetRowsDe(idxs);
+  const ok = await showConfirm('Marcar en duda si lleva vitaminas',
+    'La celda de Producto queda en durazno en la planilla, hasta que resuelvas si la pasta va con vitaminas o sin.',
+    { icono: '❓', okLabel: 'Marcar en duda',
+      detalle: idxs.map(i => { const r = filaPorIdx(i); return '<div>• Fila ' + r._sheetRow + ' · ' + ((r[COL.CUSTOMER]||'').trim() || '—') + ' · ' + ((r[COL.PRODUCT]||'').trim() || '—') + '</div>'; }).join('') });
+  if(!ok) return;
+  await pintarCeldas(filas, COL.PRODUCT, poner ? COLOR_DURAZNO : COLOR_BLANCO);
+  for(const i of idxs){
+    const r = filaPorIdx(i);
+    await appendLog({ fc:(r[COL.INVOICE_CLIENTE]||'').trim(), fcServ:'', bl:(r[COL.BL]||'').trim(), customer:(r[COL.CUSTOMER]||'').trim(),
+      accion: 'duda vitaminas', detalle: 'fila ' + r._sheetRow + ' - ' + ((r[COL.PRODUCT]||'').trim()) });
+  }
+  showToast('❓ ' + filas.length + ' carga' + (filas.length > 1 ? 's' : '') + ' en duda de vitaminas (durazno)', 'ok');
+  if(currentView === 'cargas') renderCargas();
+}
+
+// Contratos del cliente que admiten el producto nuevo; primero los del puerto de la carga.
+function contratosVitPara(row, nuevo){
+  const cli = normTar((row[COL.CUSTOMER] || '').toString()), prod = normTar(nuevo), pto = normTar((row[COL.PORT] || '').toString());
+  if(!cli || !prod) return [];
+  return contratos.filter(k => normTar(k.importador) === cli && contratoAdmiteProducto(k, prod))
+    .map(k => ({ k, ok: !pto || !k.puertos.length || k.puertos.some(x => normTar(x) === pto) }))
+    .sort((a, b) => (b.ok - a.ok) || String(a.k.contrato).localeCompare(String(b.k.contrato)));
+}
+
+async function resolverVitaminas(idxs, conVit){
+  idxs = (idxs || []).filter(i => filaPorIdx(i));
+  if(!idxs.length){ showToast('Tildá primero las cargas', 'info'); return; }
+  if(!accessToken){ alert('Conectate con Google primero para escribir en la planilla.'); return; }
+  if(!contratos.length){ try{ await loadContratos(); }catch(e){} }
+  const filas = idxs.map(i => filaPorIdx(i));
+  const noPasta = filas.filter(r => !esPastaProducto(r[COL.PRODUCT]));
+  if(noPasta.length){ showToast('Esto es solo para la pasta de maní: ' + noPasta.map(r => 'fila ' + r._sheetRow).join(', ') + ' no es pasta.', 'info'); return; }
+  const etiqueta = conVit ? 'con vitaminas' : 'sin vitaminas';
+  const usd = n => isNaN(n) ? '—' : 'USD ' + n.toLocaleString('es-AR', { maximumFractionDigits: 2 });
+  // Paso 1: el contrato de cada carga (obligatorio)
+  const items = filas.map((r, n) => {
+    const actual = (r[COL.PRODUCT] || '').toString().trim();
+    const nuevo = conVit ? productoConVit(actual) : productoSinVit(actual);
+    return { r, n, actual, nuevo, cands: contratosVitPara(r, nuevo) };
+  });
+  // El lote manda: un PA1V no puede quedar sin vitaminas ni un PA1B con vitaminas.
+  const choques = items.map(it => ({ it, msg: choqueLoteVitaminas(it.nuevo, it.r[COL.LOTS]) })).filter(x => x.msg);
+  if(choques.length === items.length){ showToast('No se cambió nada: ' + choques.map(x => 'fila ' + x.it.r._sheetRow + ': ' + x.msg).join(' '), 'warn', 10000); return; }
+  const okLote = items.filter(it => !choques.some(x => x.it === it));
+  const sinContrato = okLote.filter(it => !it.cands.length);
+  const conContrato = okLote.filter(it => it.cands.length);
+  if(!conContrato.length){
+    showToast('No se cambió nada: ' + sinContrato.map(it => (it.r[COL.CUSTOMER] || '').toString().trim() + ' no tiene contrato de "' + it.nuevo + '"').join('; ') + '. Cargá primero el contrato en Contratos.', 'warn', 9000);
+    return;
+  }
+  const cab = conContrato.map(it => {
+    const compat = it.cands.filter(o => o.ok);
+    const pre = compat.length === 1 ? compat[0] : null;
+    return '<div style="margin-bottom:10px;"><b>Fila ' + it.r._sheetRow + '</b> · ' + escH((it.r[COL.CUSTOMER] || '').toString().trim() || '—') + ' · ' + escH(it.actual) + ' → <b>' + escH(it.nuevo) + '</b>'
+      + '<select id="vit-k-' + it.n + '" style="width:100%;margin-top:4px;padding:7px;border-radius:8px;border:1px solid var(--border);font-size:13px;">'
+      + (pre ? '' : '<option value="">Elegí el contrato…</option>')
+      + it.cands.map(o => '<option value="' + escH(String(contratos.indexOf(o.k))) + '"' + (o === pre ? ' selected' : '') + '>'
+        + escH(o.k.contrato + ' · ' + (o.k.puertoTxt || 'sin puerto') + ' · precio ' + usd(o.k.price) + (isNaN(o.k.flete) ? '' : ' + flete ' + usd(o.k.flete)) + (o.ok ? '' : ' ⚠ otro puerto')) + '</option>').join('')
+      + '</select></div>';
+  }).join('') + (sinContrato.length ? '<div style="color:var(--warn);">⚠ Quedan como están (no hay contrato de ese producto): '
+      + escH(sinContrato.map(it => 'fila ' + it.r._sheetRow + ' · ' + (it.r[COL.CUSTOMER] || '').toString().trim() + ' sin contrato de "' + it.nuevo + '"').join('; ')) + '</div>' : '')
+    + (choques.length ? '<div style="color:var(--warn);">⚠ Quedan como están (el lote no lo permite): ' + escH(choques.map(x => 'fila ' + x.it.r._sheetRow + ': ' + x.msg).join(' ')) + '</div>' : '');
+  const ok1 = await showConfirm('Pasta ' + etiqueta + ': elegí el contrato',
+    'Al cambiar el producto hay que elegir el contrato del cliente para ese producto. En el próximo paso ves qué precios y fechas cambian, antes de escribir nada.',
+    { icono: '📑', okLabel: 'Ver los cambios', detalle: cab });
+  if(!ok1) return;
+  // Paso 2: lo que cambia
+  const planes = [], sinElegir = [];
+  conContrato.forEach(it => {
+    const sel = document.getElementById('vit-k-' + it.n);
+    const k = sel && sel.value !== '' ? contratos[parseInt(sel.value, 10)] : null;
+    if(!k){ sinElegir.push('Fila ' + it.r._sheetRow); return; }
+    const vis = it.r.slice(); vis._sheetRow = it.r._sheetRow; vis[COL.PRODUCT] = it.nuevo;
+    const plan = planCambioContrato(vis, k);
+    const cambios = (normTar(it.nuevo) !== normTar(it.actual) ? [{ col: COL.PRODUCT, nombre: 'Product', antes: it.actual, despues: it.nuevo }] : []).concat(plan.cambios);
+    planes.push({ it, k, cambios, avisos: plan.avisos });
+  });
+  if(!planes.length){ showToast('No se cambió nada: hay que elegir un contrato para cada carga.', 'warn', 8000); return; }
+  const detalle = planes.map(p => '<div style="margin-bottom:8px;"><b>Fila ' + p.it.r._sheetRow + '</b> · ' + escH((p.it.r[COL.CUSTOMER] || '').toString().trim()) + ' · contrato ' + escH(p.k.contrato)
+    + (p.cambios.length ? p.cambios.map(c => '<div style="margin-left:12px;"><span style="color:var(--text3);">' + escH(c.nombre) + ':</span> ' + escH(c.antes || '(vacío)') + ' → <b>' + escH(c.despues) + '</b>'
+      + (c.nota ? ' <span style="color:var(--text3);font-size:12px;">(' + escH(c.nota) + ')</span>' : '') + '</div>').join('') : '<div style="margin-left:12px;color:var(--text3);">Sin cambios de datos (ya estaba así)</div>')
+    + p.avisos.map(a => '<div style="margin-left:12px;color:var(--warn);">⚠ ' + escH(a) + '</div>').join('') + '</div>').join('')
+    + (sinElegir.length ? '<div style="color:var(--warn);">⚠ Sin contrato elegido, no cambian: ' + escH(sinElegir.join(', ')) + '</div>' : '');
+  const ok2 = await showConfirm('Pasar la pasta a ' + etiqueta, 'Se escriben estos cambios en la planilla y se saca la marca de duda.',
+    { icono: '🔄', okLabel: 'Confirmar: ' + etiqueta, detalle });
+  if(!ok2) return;
+  showToast('Actualizando...');
+  let fresco;
+  try{ fresco = await releerFilasCarga(planes.map(p => p.it.r._sheetRow)); }
+  catch(e){ alert('No pude releer la planilla antes de escribir: ' + e.message); return; }
+  let hechas = 0; const saltadas = [], recalcula = new Set();
+  for(const p of planes){
+    const r = p.it.r;
+    const f = fresco[r._sheetRow] || { valores: [], formulas: [] };
+    if(((f.valores[COL.PRODUCT] || '').toString().trim()) !== p.it.actual){ saltadas.push('Fila ' + r._sheetRow + ': el producto cambió en la planilla mientras tanto'); continue; }
+    const data = {};
+    p.cambios.forEach(c => { if(esFormulaCelda(f.formulas[c.col])) recalcula.add(c.nombre); else data[c.col] = valorNumericoParaPlanilla(c.col, c.despues); });
+    if(Object.keys(data).length){ const ok3 = await writeRow(data, r._sheetRow); if(!ok3){ saltadas.push('Fila ' + r._sheetRow + ': error al escribir'); continue; } }
+    await pintarCeldas([r._sheetRow], COL.PRODUCT, COLOR_BLANCO);
+    await appendLog({ fc:(r[COL.INVOICE_CLIENTE]||'').trim(), fcServ:'', bl:(r[COL.BL]||'').trim(), customer:(r[COL.CUSTOMER]||'').trim(),
+      accion: 'producto -> ' + etiqueta,
+      detalle: 'fila ' + r._sheetRow + ' - ' + p.it.actual + ' -> ' + p.it.nuevo + ' - contrato ' + p.k.contrato + ' - ' + p.cambios.length + ' valor(es)' });
+    hechas++;
+  }
+  _dataVersion++;
+  await loadData();
+  if(saltadas.length) alert('Quedaron sin cambiar:\n' + saltadas.join('\n'));
+  showToast('✓ ' + hechas + ' carga' + (hechas === 1 ? '' : 's') + ' pasada' + (hechas === 1 ? '' : 's') + ' a ' + etiqueta + (sinElegir.length || sinContrato.length ? ' (' + (sinElegir.length + sinContrato.length) + ' sin cambiar: sin contrato)' : '')
+    + (recalcula.size ? '. ' + [...recalcula].join(', ') + ' se recalcula' + (recalcula.size > 1 ? 'n' : '') + ' sola' + (recalcula.size > 1 ? 's' : '') + ' en la planilla (tienen fórmula)' : ''), hechas ? 'ok' : 'err', 8000);
 }
 
 // ─── CAMBIAR EL CONTRATO DE UNA CARGA ────────────────────────────────────────
@@ -18321,6 +18504,11 @@ async function mcTarjetasNutrin(m, full){
     if(lotesCal.some(l => /^PA1V/i.test(l.lote))){
       if(data.product !== 'Peanut paste with vitamins') avisos.push('El lote ' + lotesCal.find(l => /^PA1V/i.test(l.lote)).lote + ' es de pasta de maní con vitaminas (PA1V): pasé el producto a "Peanut paste with vitamins".');
       data.product = 'Peanut paste with vitamins'; notaProducto = 'lote PA1V = pasta con vitaminas';
+    }
+    else if(/with\s+vitamins?/i.test(data.product || '') && vitPorLotes(lotesCal.map(l => l.lote).join(' ')).v === 'sin'){
+      const lb = vitPorLotes(lotesCal.map(l => l.lote).join(' ')).lote;
+      avisos.push('El lote ' + lb + ' es de pasta de maní SIN vitaminas (lleva B): pasé el producto a "' + productoSinVit(data.product) + '".');
+      data.product = productoSinVit(data.product); notaProducto = 'lote con B = pasta sin vitaminas';
     }
     if(codigos.length && codigos.length === lotesCal.length) lotesCal.forEach((l, k) => { if(!l.codigo) l.codigo = codigos[k]; });   // el mail trae los lotes en el orden de los contratos
     if(lotesCal.length){
@@ -19929,6 +20117,11 @@ function actualizarToolbarCargas(){
     '<button class="tb-btn" onclick="marcarDudaNOP(window._selFCaGlobal(),true)" title="Deja el Producto en violeta hasta saber si es NOP">❓ Duda NOP</button>' +
     '<button class="tb-btn" onclick="resolverNOP(window._selFCaGlobal(),true)" title="Pasa a NOP: cambia producto, contrato y precios">✓ Es NOP</button>' +
     '<button class="tb-btn" onclick="resolverNOP(window._selFCaGlobal(),false)" title="Pasa a común: cambia producto, contrato y precios">✓ Es común</button>' +
+    (sel.length && sel.every(i => esPastaProducto((filaPorIdx(i) || [])[COL.PRODUCT]))
+      ? '<button class="tb-btn" onclick="marcarDudaVit(window._selFCaGlobal(),true)" title="Deja el Producto en durazno hasta saber si la pasta lleva vitaminas">❓ Duda vitaminas</button>' +
+        '<button class="tb-btn" onclick="resolverVitaminas(window._selFCaGlobal(),true)" title="Lleva vitaminas: cambia el producto y te hace elegir el contrato">✓ Con vitaminas</button>' +
+        '<button class="tb-btn" onclick="resolverVitaminas(window._selFCaGlobal(),false)" title="No lleva vitaminas: cambia el producto y te hace elegir el contrato">✓ Sin vitaminas</button>'
+      : '') +
     (uno !== null ? '<button class="tb-btn" onclick="renderEditCarga(' + uno + ')">✎ Editar</button>' +
                     '<button class="tb-btn" onclick="cambiarContratoCarga(' + uno + ')" title="Elegí otro contrato del cliente: cambia precio, flete, servicios, totales y fecha estimada de cobro">📑 Contrato</button>' +
                     '<button class="tb-btn" onclick="abrirPanelCarga(' + uno + ')">Detalle</button>' : '') +
