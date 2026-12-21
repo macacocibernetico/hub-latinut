@@ -3509,7 +3509,7 @@ function setCargasPage(p){ cargasPage = p; renderCargas(); }
 // Llamada cruda: devuelve el objeto completo que responde el AppScript, no un
 // booleano. Hace falta para las acciones que traen datos de vuelta (por ejemplo
 // el pagare, que devuelve la url del PDF que genero en Drive).
-async function callAppScriptRaw(accion, params){
+async function callAppScriptRaw(accion, params, opts){
   const nc = getNegocioConfig();
   const url = nc.appsScriptUrl;
   if(!url){
@@ -3554,8 +3554,8 @@ async function callAppScriptRaw(accion, params){
   }
 
   if(!data.ok){
-    console.error('AppScript error:', data.error);
-    alert('No se pudo completar la acci\u00f3n:\n\n' + (data.error||'sin detalle') + '\n\nSi sigue igual, avisale a Agust\u00edn.');
+    console.error('AppScript error:', data.error || data.motivo);
+    if(!(opts && opts.silencioso)) alert('No se pudo completar la acci\u00f3n:\n\n' + (data.error || data.motivo || 'sin detalle') + '\n\nSi sigue igual, avisale a Agust\u00edn.');
   }
   return data;
 }
@@ -14670,9 +14670,17 @@ function dimiproPendientes(){
 // el archivo tiene que estar en la carpeta de Italia de la carga). Confirma y anota en DOCUMENTOS.
 const dimiproFileId = d => (String((d || {}).drive || '').match(/\/d\/([A-Za-z0-9_-]+)/) || String((d || {}).drive || '').match(/[?&]id=([A-Za-z0-9_-]+)/) || [])[1] || '';
 // Lo de una carga que se puede compartir a mano: tipos de la lista, con el PDF en Drive, que Dimipro todavía no tiene. Nunca la FC del proveedor.
+// El mismo documento puede estar anotado más de una vez (copiado en dos carpetas, "archivo (1).pdf", "DRAFT - archivo.pdf"): se ofrece una sola vez,
+// y si Dimipro ya tiene uno igual (mismo tipo y nombre), no se vuelve a ofrecer.
+const dimiproNombreBase = d => String((d || {}).nombre || '').toUpperCase().replace(/^(DRAFT|FINAL)\s*-\s*/, '').replace(/\s*\(\d+\)(?=\.[A-Z0-9]+$)/, '').trim();
 function dimiproCompartibles(row){
   if(!dimiproEsCarga(row)) return [];
-  return docsDeCarga(row).filter(d => DIMIPRO_TIPOS.indexOf(d.tipo) >= 0 && !dimiproPareceFcProveedor(d) && d.estado !== 'no_coincide' && dimiproFileId(d) && !dimiproLoTiene(d));
+  const todos = docsDeCarga(row), clave = d => d.tipo + '|' + dimiproNombreBase(d);
+  const yaTiene = new Set(todos.filter(dimiproLoTiene).map(clave));
+  const rank = d => d.version === 'final' ? 2 : d.version === 'draft' ? 1 : 0, mejor = {};
+  todos.filter(d => DIMIPRO_TIPOS.indexOf(d.tipo) >= 0 && !dimiproPareceFcProveedor(d) && d.estado !== 'no_coincide' && dimiproFileId(d) && !dimiproLoTiene(d) && !yaTiene.has(clave(d)))
+    .forEach(d => { const k = clave(d); if(!mejor[k] || rank(d) > rank(mejor[k])) mejor[k] = d; });
+  return Object.values(mejor);
 }
 async function dimiproCompartir(clave){
   const d = _docs.find(x => x.clave === clave);
@@ -14718,7 +14726,7 @@ async function dimiproCompartirDocs(docs, noVan){
   for(const x of conFila){
     const d = x.d, row = x.row, cli = String(row[COL.CUSTOMER] || '').trim();
     let lote = String(row[COL.LOTS] || '').trim(); if(/a\s*definir/i.test(lote)) lote = '';
-    const r = await callAppScriptRaw('compartirDimipro', { fileId: dimiproFileId(d), tipo: d.tipo, version: d.version || '', cliente: cli, puerto: String(row[COL.PORT] || ''), contrato: String(row[COL.CONTRACT_CLIENTE] || ''), lote });
+    const r = await callAppScriptRaw('compartirDimipro', { fileId: dimiproFileId(d), tipo: d.tipo, version: d.version || '', cliente: cli, puerto: String(row[COL.PORT] || ''), contrato: String(row[COL.CONTRACT_CLIENTE] || ''), lote }, { silencioso: true });
     if(!r || !r.ok || !(r.copiado || r.ya) || !r.url){ fallas.push((d.nombre || d.tipo) + ': ' + ((r && (r.motivo || r.error)) || (r && r.ok ? 'el Apps Script no tiene la acción de Dimipro (falta implementar la versión nueva)' : 'sin respuesta'))); continue; }
     const ahora = new Date();
     const reg = { f: ahora.getFullYear() + '-' + p2(ahora.getMonth() + 1) + '-' + p2(ahora.getDate()) + ' ' + p2(ahora.getHours()) + ':' + p2(ahora.getMinutes()), u: r.url, ya: !!r.ya, ruta: r.ruta || '', mano: true };
