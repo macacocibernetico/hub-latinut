@@ -727,7 +727,7 @@ a.dc:hover{text-decoration:underline;}
 .dc-mal{background:var(--danger-light);color:var(--danger);}
 .dc-aviso{color:var(--warn);font-weight:700;}
 .dc-dr{background:var(--warn-light);color:var(--warn);border-color:#f1cfae;}
-.dc-dimi{font-weight:600;opacity:.85;margin-left:4px;}.dc-dimi-ok{color:#156b2e;}.dc-dimi-no{color:#a15c00;}
+.dc-dimi{font-weight:600;opacity:.85;margin-left:4px;}.dc-dimi-ok{color:#156b2e;}.dc-dimi-no{color:#a15c00;}.dimi-it{display:flex;gap:8px;align-items:flex-start;padding:4px 0;cursor:pointer;font-family:inherit;}.dimi-it input{margin-top:3px;flex:none;}.dimi-nova{color:var(--text3);cursor:not-allowed;}
 .dc-tag{font-size:10px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;margin-left:5px;}
 .dc-otro{background:var(--bg2);color:var(--text2);border-color:var(--border);font-weight:400;}
 .doc-barra{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;}
@@ -14683,23 +14683,36 @@ async function dimiproCompartirCarga(idx){
   const row = filaPorIdx(idx);
   const ds = dimiproCompartibles(row);
   if(!ds.length){ showToast('Dimipro ya tiene todo lo de esta carga (o no hay PDFs en Drive para compartir).', 'ok'); return; }
-  return dimiproCompartirDocs(ds);
+  // La FC de Argen de la carga se muestra en la lista, sin tildar y sin poder tildarla, para que se vea que queda afuera.
+  const noVan = dimiproEsCarga(row) ? docsDeCarga(row).filter(d => d.tipo === 'fc_proveedor' || dimiproPareceFcProveedor(d)) : [];
+  return dimiproCompartirDocs(ds, noVan);
 }
 // Copia a la carpeta de Dimipro: confirma una vez con la lista, el Apps Script vuelve a controlar todo (nunca la FC del proveedor, solo clientes
 // de Dimipro, el archivo tiene que estar en la carpeta de Italia de la carga) y cada copia se anota en DOCUMENTOS; al final, una línea en el LOG.
-async function dimiproCompartirDocs(docs){
+// Las casillas de la confirmación: todo tildado de entrada; lo que destildás no se manda.
+let _dimiSel = null;
+function dimiproMarcar(i, si){ if(_dimiSel && i in _dimiSel) _dimiSel[i] = !!si; }
+async function dimiproCompartirDocs(docs, noVan){
   const malos = docs.filter(d => dimiproPareceFcProveedor(d));
   if(malos.length){ showToast('Esto parece la FC del proveedor: no se comparte con Dimipro, nunca.', 'err'); docs = docs.filter(d => !dimiproPareceFcProveedor(d)); }
   if(docs.some(d => DIMIPRO_TIPOS.indexOf(d.tipo) < 0)){ showToast('Hay un tipo de documento que no se comparte con Dimipro: se deja afuera.', 'err'); docs = docs.filter(d => DIMIPRO_TIPOS.indexOf(d.tipo) >= 0); }
   if(docs.some(d => !dimiproFileId(d))){ showToast('Hay un documento sin el PDF en Drive: se deja afuera.', 'err'); docs = docs.filter(d => dimiproFileId(d)); }
-  const conFila = docs.map(d => ({ d, row: filaPorIdx(hoyIdxDeHoja(d.filas[0])) })).filter(x => x.row && dimiproEsCarga(x.row));
+  let conFila = docs.map(d => ({ d, row: filaPorIdx(hoyIdxDeHoja(d.filas[0])) })).filter(x => x.row && dimiproEsCarga(x.row));
   if(conFila.length < docs.length) showToast('Lo que no es de una carga de Dimipro se deja afuera.', 'err');
   if(!conFila.length) return;
-  const lista = conFila.map(x => '• ' + (DOC_TIPOS[x.d.tipo] || x.d.tipo) + (x.d.version ? ' (' + x.d.version + ')' : '') + ': ' + (x.d.nombre || 'PDF') + ' · ' + String(x.row[COL.CUSTOMER] || '').trim() + ' ' + String(x.row[COL.LOTS] || '').trim()).join('\n');
+  const linea = x => escaparHtml((DOC_TIPOS[x.d.tipo] || x.d.tipo) + (x.d.version ? ' (' + x.d.version + ')' : '') + ': ' + (x.d.nombre || 'PDF') + ' · ' + String(x.row[COL.CUSTOMER] || '').trim() + ' ' + String(x.row[COL.LOTS] || '').trim());
+  _dimiSel = {}; conFila.forEach((x, i) => { _dimiSel[i] = true; });
+  const detalle = (noVan || []).map(d => '<label class="dimi-it dimi-nova" title="La FC de Argen a AXT nunca se comparte con Dimipro"><input type="checkbox" disabled><span>'
+      + escaparHtml((DOC_TIPOS[d.tipo] || 'Factura del proveedor') + ': ' + (d.nombre || 'PDF')) + ' · <b>no va a Dimipro, nunca</b></span></label>').join('')
+    + conFila.map((x, i) => '<label class="dimi-it"><input type="checkbox" checked onchange="dimiproMarcar(' + i + ',this.checked)"><span>' + linea(x) + '</span></label>').join('');
   const ok = await showConfirm('Compartir con Dimipro (' + conFila.length + ')',
-    'Se copia a la carpeta compartida con Dimipro, en la carpeta de cada carga (cliente / contrato / lote):\n\n' + lista + '\n\n'
-    + 'Dimipro lo va a poder ver. Tus archivos quedan donde están. Se anota en la pestaña DOCUMENTOS.');
+    'Se copia a la carpeta compartida con Dimipro lo que está tildado, en la carpeta de cada carga (cliente / contrato / lote). '
+    + 'Destildá lo que no quieras mandar. Dimipro lo va a poder ver; tus archivos quedan donde están. Se anota en la pestaña DOCUMENTOS.',
+    { icono: '📤', okLabel: 'Compartir lo tildado', detalle });
+  const sel = _dimiSel || {}; _dimiSel = null;
   if(!ok) return;
+  conFila = conFila.filter((x, i) => sel[i]);
+  if(!conFila.length){ showToast('No quedó nada tildado: no se copió nada.', 'info'); return; }
   const p2 = n => String(n).padStart(2, '0');
   let bien = 0, ya = 0; const fallas = [];
   for(const x of conFila){
