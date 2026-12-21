@@ -14612,14 +14612,18 @@ function docChip(c){
 }
 
 // ── Carpeta compartida con DIMIPRO (pedido del usuario, 21/12/2026) ──
-// Dimipro maneja las cargas a Italia de estos clientes y ve todos sus documentos MENOS LA FC DE ARGEN A AXT, NUNCA.
+// Dimipro maneja TODAS las cargas de AXT a Italia (21/12/2026: también New Factor, Euro Company y Murano) y ve todos sus documentos
+// MENOS LA FC DE ARGEN A AXT, NUNCA. Es carga a Italia si el cliente es uno de esta lista o el puerto es italiano; el Apps Script
+// confirma además que el archivo esté en la carpeta Italia de la carga (si el cliente no tiene carpeta en Italia, no se copia).
 // n8n copia solo lo seguro a la carpeta espejo (n8n/codigo/dimipro_que_copiar.js) y anota en DOCUMENTOS (Extra.dimipro): { f, u, ya } o { f, no }.
 // Las listas son las mismas que en n8n y en el Apps Script (compartirDimipro); un test lo verifica. Solo AXT: Buzaram nunca.
-const DIMIPRO_CLIENTES = ['pata', 'forlivese', 'nutitaly', 'dimipro', 'arsal'];
+const DIMIPRO_CLIENTES = ['pata', 'forlivese', 'nutitaly', 'dimipro', 'arsal', 'newfactor', 'eurocompany', 'murano'];   // sin espacios: se compara con el nombre sin espacios ni signos
 const DIMIPRO_TIPOS = ['bl', 'fc_axt', 'packing', 'origen', 'fito', 'jla', 'non_gmo', 'seguro', 'shipping', 'aviso_salida'];
 function dimiproEsCarga(row){
-  const c = String((row || {})[COL.CUSTOMER] || '').toLowerCase();
-  return negocioActivo === 'axt' && !!c && DIMIPRO_CLIENTES.some(k => c.indexOf(k) >= 0);
+  if(negocioActivo !== 'axt' || !row) return false;
+  const c = String(row[COL.CUSTOMER] || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+  const port = String(row[COL.PORT] || '').toLowerCase();
+  return (!!c && DIMIPRO_CLIENTES.some(k => c.indexOf(k) >= 0)) || (!!port && DOC_PUERTOS_ITALIA.some(p => port.indexOf(p) >= 0));
 }
 function dimiproPareceFcProveedor(d){
   return !d || d.tipo === 'fc_proveedor' || /^FAC|FACTURA|COMPTIPO|^\d{1,2}-\d{3,5}(\s*\(\d+\))?\.PDF$/i.test(String(d.nombre || '').trim());
@@ -20045,7 +20049,7 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
-  { fecha:'21/12/2026', versiones:['docs-2026-12-21e'], cambio:'Dimipro: cada documento nuevo de una carga de Pata, Forlivese, Nutitaly, Dimipro o Arsal se copia solo a la carpeta compartida con Dimipro (misma ruta cliente / contrato / lote). Solo pasan BL, FC de AXT, packing, origen, fito, análisis, Non GMO, seguro, shipping y aviso de salida: la FC de Argen a AXT NUNCA (se frena por el tipo, por el nombre, por el texto y otra vez en el Apps Script). Lo que no se copió solo aparece en Para hacer hoy → Dimipro: compartir.', control:'Al llegar un BL o un CO de una carga de Pata (o Forlivese, Nutitaly, Dimipro, Arsal): en Documentos de la carga dice "Dimipro ✓" y el archivo está en la carpeta de Dimipro. Ninguna FAC… / CompTipo… en esa carpeta, nunca.' },
+  { fecha:'21/12/2026', versiones:['docs-2026-12-21e'], cambio:'Dimipro: cada documento nuevo de una carga de AXT a Italia (todos los clientes de Italia) se copia solo a la carpeta compartida con Dimipro (misma ruta cliente / contrato / lote). Solo pasan BL, FC de AXT, packing, origen, fito, análisis, Non GMO, seguro, shipping y aviso de salida: la FC de Argen a AXT NUNCA (se frena por el tipo, por el nombre, por el texto y otra vez en el Apps Script). Lo que no se copió solo aparece en Para hacer hoy → Dimipro: compartir.', control:'Al llegar un BL o un CO de una carga de Pata (o Forlivese, Nutitaly, Dimipro, Arsal): en Documentos de la carga dice "Dimipro ✓" y el archivo está en la carpeta de Dimipro. Ninguna FAC… / CompTipo… en esa carpeta, nunca.' },
   { fecha:'21/12/2026', versiones:['docs-2026-12-21c','docs-2026-12-21d'], cambio:'Cobros por mail: el saludo ("Buena,", "Buenas tardes!") ya no sale como cliente en las acreditaciones de Ornella, y el resumen de Newsan muestra el asunto, el importe y qué factura cancela, sin los "To:" del reenvío ni el logo. Los avisos ya leídos se releen una vez con la forma nueva (de a 15 hilos por vuelta).', control:'En Para hacer hoy → Cobros que llegaron por mail: ninguna tarjeta de AXT con cliente "Buena," y las de Buzaram sin direcciones de mail en el resumen.' },
   { fecha: '21/12/2026', versiones: ['docs-2026-12-21b', 'carpetas-2026-12-21'], cambio: 'Documentos y Carpetas: draft o final aprendido de documentos reales. House BL de Transcargo: SAMPLE COPY es el final y DRAFT el draft. Fito: el certificado emitido (N° ARCF, archivo -OF) es el final y la SOLICITUD (-SOL) el draft. Certificado de origen: NO VÁLIDO / NOT VALID es draft y el escaneado firmado (SCAN CO) es el final. La IA sabe reconocer el BL ORIGINAL escaneado (sello y marca de agua ORIGINAL, firmado). La letra chica de los BL (non negotiable, Number of original) no cuenta.', control: 'Documentos: un fito -OF o un HBL de Transcargo nuevos aparecen con la marca final; tarjetas Documentos y Carpetas: versiones docs-2026-12-21b y carpetas-2026-12-21' },
   { fecha: '21/12/2026', versiones: ['docs-2026-12-21'], cambio: 'Documentos: lee los mails de cobro (acreditaciones de Ornella para AXT, ingresos de divisas BZ de Newsan para Buzaram, y clientes que contestan el reclamo diciendo que pagaron) y los deja para Para hacer hoy. No escribe nada: la fecha de cobro la pone una persona desde el hub.' },
