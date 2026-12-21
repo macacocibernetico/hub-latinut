@@ -727,6 +727,7 @@ a.dc:hover{text-decoration:underline;}
 .dc-mal{background:var(--danger-light);color:var(--danger);}
 .dc-aviso{color:var(--warn);font-weight:700;}
 .dc-dr{background:var(--warn-light);color:var(--warn);border-color:#f1cfae;}
+.dc-dimi{font-weight:600;opacity:.85;margin-left:4px;}.dc-dimi-ok{color:#156b2e;}.dc-dimi-no{color:#a15c00;}
 .dc-tag{font-size:10px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;margin-left:5px;}
 .dc-otro{background:var(--bg2);color:var(--text2);border-color:var(--border);font-weight:400;}
 .doc-barra{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;}
@@ -2533,6 +2534,37 @@ function textoReclamoCobro(bl){
   return i.count+(i.count===1?' reclamo':' reclamos')+' · último '+(f?f.fecha+(f.hora?' '+f.hora:''):'')+' ('+i.timeStr+')';
 }
 
+// ── Reclamo de cobro escalonado y con la factura adjunta (pedido del usuario, 17/12/2026) ──
+// El primero es la consulta amable de siempre. Si ya se reclamó (LOG "reclamo cobro" de ese BL), el siguiente es más firme ("Segundo
+// aviso", "Tercer aviso"...) y en Para hacer hoy no vuelve a aparecer hasta COBRO_DIAS_ENTRE_RECLAMOS días después del último.
+// Mismos destinatarios de siempre. La FC al cliente (y la de servicios) va adjunta si está en Documentos, solo del negocio abierto.
+const COBRO_DIAS_ENTRE_RECLAMOS = 7;
+function cobroReclamosPrevios(row){ const i = getReclamoInfoFromLog(String(row[COL.BL] || '').trim(), 'reclamo cobro'); return i ? i.count : 0; }
+function cobroDiasDesdeReclamo(row){
+  const f = fechaUltimoReclamo(String(row[COL.BL] || '').trim(), 'reclamo cobro');
+  const d = f ? parseDate(f.fecha) : null;
+  return d ? Math.floor((Date.now() - d.getTime()) / 864e5) : null;
+}
+function cobroUltimaFecha(row){ const f = fechaUltimoReclamo(String(row[COL.BL] || '').trim(), 'reclamo cobro'); return f ? f.fecha : ''; }
+function cobroPrefijoAsunto(n){ return n <= 0 ? '' : (['', 'Segundo aviso', 'Tercer aviso'][n] || 'Aviso ' + (n + 1)) + ' - '; }
+function cobroCuerpoReclamo(saludo, plural, lineas, n, ultFecha){
+  const intro = plural ? 'los siguientes pagos' : 'el siguiente pago';
+  if(n <= 0) return saludo + ',\n\nNos comunicamos para consultar respecto a ' + intro + ':\n\n' + lineas + '\n\nAgradecemos confirmar estado del pago.';
+  return saludo + ',\n\nVolvemos a escribirles respecto a ' + intro + ', que al día de hoy no ' + (plural ? 'figuran como cobrados' : 'figura como cobrado')
+    + (ultFecha ? ' (lo consultamos el ' + ultFecha + ')' : '') + ':\n\n' + lineas + '\n\nLes pedimos por favor que nos confirmen la fecha de pago a la brevedad.';
+}
+// Las facturas al cliente de esas cargas que están en Documentos (con su PDF en Drive), del negocio abierto. Lo que falta se avisa.
+function cobroFacturasDe(filas){
+  const lista = [], faltan = [], vistos = new Set();
+  filas.forEach(row => {
+    const inv = String(row[COL.INVOICE_CLIENTE] || '').trim() || String(row[COL.BL] || '').trim() || ('fila ' + row._sheetRow);
+    const docs = docsDeCarga(row).filter(d => d.negocio === negocioActivo && /^fc_(axt|buzaram)/.test(d.tipo) && driveIdDeLink(d.drive));
+    if(!docs.length){ faltan.push(inv); return; }
+    docs.forEach(d => { const id = driveIdDeLink(d.drive); if(vistos.has(id)) return; vistos.add(id); lista.push({ id, nombre: d.nombre || ('FC ' + inv + '.pdf'), tipo: d.tipo }); });
+  });
+  return { lista, faltan };
+}
+
 // ─── COLUMNAS ────────────────────────────────────────────────────────────────
 // Estos son solo VALORES POR DEFECTO, usados unicamente antes del primer
 // loadData(). Una vez que corre mapearColumnasPorNombre(), todas las columnas se
@@ -2886,11 +2918,17 @@ function costoLogisticoDeFilas(filas){
 }
 const numFC = v => { const n = parseSheetNum(v); return isNaN(n) ? '' : n.toLocaleString('en-US'); };
 
+// Buzaram: la harina se factura como "Peanut oil cake" aunque la planilla diga "Peanut flour" (pedido del usuario, 21/12/2026).
+// Es lo mismo que controla n8n en la FC que llega (docs_controlar.js: tiene que decir oil cake, nunca flour).
+function productoParaFC(product){
+  const p = String(product || '').trim();
+  return empresaDelNegocio() === 'BUZARAM' && /flour|harina/i.test(p) ? 'Peanut oil cake' : p;
+}
 function armarSolicitudFC(filas){
   const nc = getNegocioConfig();
   const t = (row, c) => (row[c]||'').toString().trim();
   const p0 = filas[0];
-  const product  = t(p0, COL.PRODUCT);
+  const product  = productoParaFC(t(p0, COL.PRODUCT));
   const packing  = t(p0, COL.PACKING);
   const etd      = t(p0, COL.ETD) ? fmtDate(p0[COL.ETD]) : '⚠️ sin fecha';
   const eta      = t(p0, COL.ETA) ? fmtDate(p0[COL.ETA]) : '⚠️ sin fecha';
@@ -3322,6 +3360,9 @@ async function pedirFCLista(idxs){
   const hojas = (idxs || []).map(i => (filaPorIdx(i) || {})._sheetRow).filter(Boolean);
   const ok = await solicitarFCBulk(idxs);
   if(!ok) return;
+  // AXT: el aviso al cliente lleva los documentos FINALES y la FC se pide con el BL draft, así que ya no sale acá: aparece aparte en
+  // Para hacer hoy cuando está el set final (avisosListosParaMandar, pedido del usuario 17/12/2026). Buzaram (aviso sin adjuntos) sigue igual.
+  if(negocioActivo !== 'buzaram') return;
   const nuevos = hojas.map(n => allRows.findIndex(r => r._sheetRow === n))
     .filter(i => i >= 0 && !String(allRows[i][COL.CLIENTE_ENV] || '').trim());
   if(nuevos.length) await avisoClienteBulk(nuevos);
@@ -3743,6 +3784,7 @@ async function loadData(){
     _avisoColsCerrado = false;
     updateBadges();
     if(!window.__sinAutoGuardado && accessToken) mcRefrescarBadge().catch(() => {});
+    if(!window.__sinAutoGuardado && accessToken) mcRefrescarLotesCalidad().catch(() => {});
     if(!window.__sinAutoGuardado && accessToken) lbmCargar(true).catch(e => console.warn('Liberaciones por mail:', e));
     if(!window.__sinAutoGuardado && accessToken) tmRevisarPendiente().catch(e => console.warn('Aviso de tarifas:', e));
     else tmBadge();
@@ -6357,7 +6399,7 @@ function getAlerts(){
       meta:`${n} carga${n > 1 ? 's' : ''}  ·  Lotes: ${esc(lotes.join(', ') || '—')}  ·  Ya están ${FC_ADJ_TIPOS[negocioActivo === 'buzaram' ? 'buzaram' : 'axt'].map(fcAdjNombreTipo).join(' y ')} en Documentos`,
       tags:[{label:esc(cust),cls:'customer'},{label:esc(String(r0[COL.VESSEL] || '—').trim()),cls:'vessel'},{label:esc(String(r0[COL.PORT] || '—').trim()),cls:'port'}],
       logistics:{ containers:String(r0[COL.CONTAINERS] || '').trim(), booking:String(r0[COL.BOOKING] || '').trim(), bl:String(r0[COL.BL] || '').trim(), shipping:String(r0[COL.SHIPPING] || '').trim() },
-      actions:[{label:'📄 Pedir FC' + (n > 1 ? ' de las ' + n : '') + ' y avisar al cliente', onclick:`pedirFCLista([${g.idxs.join(',')}])`, isWrite:true}]
+      actions:[{label:'📄 Pedir FC' + (n > 1 ? ' de las ' + n : '') + (negocioActivo === 'buzaram' ? ' y avisar al cliente' : ''), onclick:`pedirFCLista([${g.idxs.join(',')}])`, isWrite:true}]
     });
   });
 
@@ -6665,35 +6707,75 @@ function hoyGrupos(){
     items: deTipo('liberacion_urgente', 'eta_vencido').map(a => itemDeFila(a, fwdP)),
     nota: 'Sale un borrador por forwarder, con los contactos de CONTACTOS.',
     acciones: [{ label: n => 'Pedir la liberación (' + n + ')', fn: liberar }] });
-  const cobros = deTipo('cobro_urgente').map(a => { const r = filaPorIdx(a.rowIdx) || {}, d = daysFrom(r[getCobroCol()]);
+  const noReclamar = cobNoReclamar();
+  const cobros = deTipo('cobro_urgente').filter(a => { const r = filaPorIdx(a.rowIdx) || {}, dr = cobroDiasDesdeReclamo(r); return !noReclamar.has(r._sheetRow) && (dr === null || dr >= COBRO_DIAS_ENTRE_RECLAMOS); })
+    .map(a => { const r = filaPorIdx(a.rowIdx) || {}, d = daysFrom(r[getCobroCol()]), nr = cobroReclamosPrevios(r);
     return { key: 'cobro:' + r._sheetRow, hojas: [r._sheetRow], idx: a.rowIdx, row: r, cliente: v(r, COL.CUSTOMER),
       q: esc([v(r, COL.CUSTOMER) || '—', v(r, COL.INVOICE_CLIENTE) ? 'FC ' + v(r, COL.INVOICE_CLIENTE) : '', v(r, COL.BL)].filter(Boolean).join(' · ')),
-      p: esc('Fecha de cobro ' + hoyFecha(r[getCobroCol()]) + (a.recInfo ? ' · reclamado ' + a.recInfo.count + ' vez' + (a.recInfo.count > 1 ? 'es' : '') : ' · sin reclamar')),
+      p: esc('Fecha de cobro ' + hoyFecha(r[getCobroCol()]) + (nr ? ' · reclamado ' + nr + ' vez' + (nr > 1 ? 'es' : '') + ', el último el ' + cobroUltimaFecha(r) + ' · va el ' + cobroPrefijoAsunto(nr).replace(' - ', '').toLowerCase() : ' · sin reclamar')),
       t: d === null ? '' : d < 0 ? 'vencido ' + Math.abs(d) + ' d' : d === 0 ? 'vence hoy' : 'en ' + d + ' d', tc: d !== null && d <= 0 ? 'r' : 'a' }; });
   const clientesCobro = [...new Set(cobros.map(it => it.cliente))];
   add({ id: 'cobro', nivel: 'urg', ico: '💵', tit: 'Reclamar cobro', unidad: 'factura', que: 'vencido o vence en 5 días', items: cobros,
-    nota: 'Un mail por cliente con todas sus facturas (el reclamo de Cobranza). Se abre la ventana del mail para revisarlo.',
+    nota: 'Un mail por cliente con todas sus facturas adjuntas (el reclamo de Cobranza). Si ya se reclamó, el siguiente es más firme y aparece ' + COBRO_DIAS_ENTRE_RECLAMOS + ' días después del anterior. Se abre la ventana del mail para revisarlo.',
     acciones: clientesCobro.map(c => ({ label: n => 'Reclamar a ' + (c || 'sin cliente'), filtro: it => it.cliente === c,
       fn: items => reclamarCobranzaBulk(items.map(it => hoyIdxDeHoja(it.hojas[0])).filter(i => i >= 0)) })) });
 
   // ── Para hoy ──
+  // Cobros que llegaron por mail (n8n los lee; nada se marca solo)
+  const cobItems = cobPendientes().map(x => {
+    const a = x.a, ok = x.filas.filter(f => f.estado === 'ok'), rev = x.filas.filter(f => f.estado === 'revisar');
+    const cli = [...new Set(x.filas.map(f => String(f.r[COL.CUSTOMER] || '').trim()).filter(Boolean))].join(', ') || a.cliente || '—';
+    const chip = x.dif === null ? '' : x.cierra ? 'cierra justo' : 'no cierra: ' + (x.dif > 0 ? 'entró ' + cobUsd(x.dif) + ' más' : 'faltan ' + cobUsd(-x.dif));
+    const lineas = ok.map(f => esc(cobFilaTxt(f.r)) + ' ✓').concat(rev.map(f => esc(cobFilaTxt(f.r)) + ' · <b>a mano</b>: ' + esc(f.parciales.length ? 'pago parcial (' + f.parciales.join(', ') + ')' : 'el mail no nombra ' + f.faltan.join(', '))))
+      .concat(x.noEstan.length ? ['<b>No están en la planilla</b>: ' + esc(x.noEstan.join(', '))] : []);
+    return { key: a.key, sinCheck: true, q: esc(cli + (a.monto ? ' · ' + cobUsd(a.monto) : '')),
+      p: esc((a.de || 'Mail') + ', ' + (a.fecha || '') + ': «' + (a.resumen || '') + '»') + '<br>' + lineas.join('<br>'),
+      t: chip || (rev.length || x.noEstan.length ? 'para revisar' : ''), tc: chip && x.cierra && !rev.length && !x.noEstan.length ? 'g' : 'a',
+      acciones: (ok.length ? [{ label: 'Marcar ' + (ok.length === 1 ? 'cobrada' : ok.length + ' cobradas'), onclick: "cobMarcar('" + cobId(a.key) + "')", primary: true }] : [])
+        .concat([{ label: 'Ver mail', onclick: "lbmVerMail('" + cobId(a.hilo) + "')" }, { label: 'No es esto', onclick: "cobDescartar('" + cobId(a.key) + "')" }]) };
+  }).concat(cobDicePago().map(x => ({ key: x.a.key, sinCheck: true,
+    q: esc((x.a.cliente || String(x.filas[0][COL.CUSTOMER] || '')) + ' dice que pagó'),
+    p: esc((x.a.de || 'El cliente') + ', ' + (x.a.fecha || '') + ': «' + (x.a.resumen || '') + '»') + '<br>' + x.filas.map(r => esc(cobFilaTxt(r))).join('<br>')
+      + '<br>Todavía no llegó la acreditación: no se reclama de nuevo por ' + COBRO_DIAS_ENTRE_RECLAMOS + ' días.',
+    t: 'sin acreditar', tc: 'a', acciones: [{ label: 'Ver mail', onclick: "lbmVerMail('" + cobId(x.a.hilo) + "')" }, { label: 'Ya lo vi', onclick: "cobDescartar('" + cobId(x.a.key) + "')" }] })));
+  add({ id: 'cobro_mail', nivel: 'hoy', ico: '💵', tit: 'Cobros que llegaron por mail', unidad: 'aviso', que: 'falta poner la fecha de cobro', items: cobItems,
+    nota: 'Lo leyó n8n de los mails (acreditaciones y respuestas de los clientes). Nada se marca solo: "Marcar cobradas" pide confirmación y deja cambiar la fecha.',
+    acciones: [{ label: () => 'Abrir Cobranza', sinSel: true, fn: () => showView('cobranza') }] });
   if(pend) add({ id: 'mails', nivel: 'hoy', ico: '✉', tit: 'Cargas nuevas de los mails', unidad: 'mail', cuenta: pend, que: 'llegaron y nadie las procesó todavía', sinItems: true, items: [],
     nota: 'Se revisan y se guardan en Mails de carga.', acciones: [{ label: () => 'Abrir Mails de carga', sinSel: true, fn: () => showView('mails') }] });
   const fcl = (typeof fcListasParaPedir === 'function') ? fcListasParaPedir() : [];
-  add({ id: 'fc_lista', nivel: 'hoy', ico: '📄', tit: 'Pedir FC y avisar al cliente', unidad: 'embarque', que: 'ya están ' + FC_ADJ_TIPOS[neg].map(fcAdjNombreTipo).join(' y ') + ' en Documentos',
+  add({ id: 'fc_lista', nivel: 'hoy', ico: '📄', tit: neg === 'buzaram' ? 'Pedir FC y avisar al cliente' : 'Pedir FC', unidad: 'embarque', que: 'ya están ' + FC_ADJ_TIPOS[neg].map(fcAdjNombreTipo).join(' y ') + ' en Documentos',
     items: fcl.map(g => { const r0 = g.filas[0], lotes = g.filas.map(r => v(r, COL.LOTS)).filter(Boolean), eta = parseDate(r0[COL.ETA]);
       const d = eta ? Math.round((eta - new Date()) / 864e5) : null;
       return { key: 'fc:' + g.filas.map(r => r._sheetRow).join('-'), hojas: g.filas.map(r => r._sheetRow), row: r0,
         q: esc([v(r0, COL.CUSTOMER) || '—', v(r0, COL.VESSEL), g.filas.length + ' carga' + (g.filas.length > 1 ? 's' : '') + (lotes.length ? ' (' + lotes.join(', ') + ')' : '')].filter(Boolean).join(' · ')),
         p: esc((v(r0, COL.BL) ? 'BL ' + v(r0, COL.BL) + ' · ' : '') + 'ETA ' + hoyFecha(r0[COL.ETA])), t: hoyDiasTxt(d), tc: d !== null && d <= 7 ? 'r' : 'a' }; }),
-    nota: 'Una solicitud por embarque (con los adjuntos) y después el aviso al cliente. Cada borrador pide su confirmación.',
-    acciones: [{ label: n => 'Armar ' + n + ' solicitud' + (n > 1 ? 'es' : '') + ' y avisos', fn: async items => {
+    nota: neg === 'buzaram' ? 'Una solicitud por embarque (con los adjuntos) y después el aviso al cliente. Cada borrador pide su confirmación.'
+      : 'Una solicitud por embarque, con la FC del proveedor y el BL (sirve el draft). El aviso al cliente sale aparte, cuando lleguen los documentos finales.',
+    acciones: [{ label: n => 'Armar ' + n + ' solicitud' + (n > 1 ? 'es' : '') + (neg === 'buzaram' ? ' y avisos' : ''), fn: async items => {
       for(const it of items){ const idxs = it.hojas.map(hoyIdxDeHoja).filter(i => i >= 0); if(idxs.length) await pedirFCLista(idxs); } } }] });
+  const avl = avisosListosParaMandar();
+  add({ id: 'aviso_docs', nivel: 'hoy', ico: '📦', tit: 'Avisar al cliente con los documentos', unidad: 'embarque', que: 'llegó el set final y el aviso no salió',
+    items: avl.map(g => { const r0 = g.filas[0], lotes = g.filas.map(r => v(r, COL.LOTS)).filter(Boolean), eta = parseDate(r0[COL.ETA]);
+      const d = eta ? Math.round((eta - new Date()) / 864e5) : null, nAdj = (g.plan.unidos.length ? 1 : 0) + g.plan.aparte.length + g.plan.sueltos.length;
+      return { key: 'aviso:' + g.filas.map(r => r._sheetRow).join('-'), hojas: g.filas.map(r => r._sheetRow), row: r0,
+        q: esc([v(r0, COL.CUSTOMER) || '—', v(r0, COL.VESSEL), g.filas.length + ' carga' + (g.filas.length > 1 ? 's' : '') + (lotes.length ? ' (' + lotes.join(', ') + ')' : '')].filter(Boolean).join(' · ')),
+        p: esc(nAdj + ' adjunto' + (nAdj > 1 ? 's' : '') + (g.plan.modo === 'unido' ? ' (set unido en un PDF' + (g.plan.aparte.length ? ' + FC de servicios' : '') + ')' : '') + ' · ETA ' + hoyFecha(r0[COL.ETA])), t: hoyDiasTxt(d), tc: d !== null && d <= 7 ? 'r' : 'a' }; }),
+    nota: 'El Aviso al cliente de siempre, con los documentos finales adjuntos. Cada borrador pide su confirmación.',
+    acciones: [{ label: n => 'Armar ' + n + ' aviso' + (n > 1 ? 's' : ''), fn: async items => {
+      for(const it of items){ const idxs = it.hojas.map(hoyIdxDeHoja).filter(i => i >= 0); if(idxs.length) await avisoClienteBulk(idxs); } } }] });
   add({ id: 'fc_atrasada', nivel: 'hoy', ico: '⏰', tit: 'Recordar la FC', unidad: 'carga', que: 'pedida hace ' + FC_DIAS_HABILES + '+ días hábiles y no llegó',
     items: deTipo('fc_atrasada').map(a => { const it = itemDeFila(a, r => { const e = fcEstadoPedido(r) || {}; return 'Pedida hace ' + (e.habiles || '?') + ' días hábiles' + (e.quien ? ' por ' + e.quien : ''); });
       const e = fcEstadoPedido(it.row) || {}; it.t = (e.habiles || '?') + ' d hábiles'; it.tc = 'a'; return it; }),
     nota: 'Un borrador a quien recibe la Solicitud de FC, con todas las cargas.',
     acciones: [{ label: n => 'Armar el recordatorio (' + n + ')', fn: items => recordarFC(items.map(it => hoyIdxDeHoja(it.hojas[0])).filter(i => i >= 0)) }] });
+  add({ id: 'dimipro', nivel: 'hoy', ico: '🇮🇹', tit: 'Dimipro: compartir', unidad: 'documento', que: 'llegó y Dimipro no lo tiene en su carpeta',
+    items: dimiproPendientes().map(x => ({ key: 'dimi:' + x.d.clave, sinCheck: true,
+      q: esc(x.tit + ' · ' + (DOC_TIPOS[x.d.tipo] || x.d.tipo) + ' de ' + [v(x.row, COL.CUSTOMER), v(x.row, COL.LOTS) || v(x.row, COL.BL)].filter(Boolean).join(' · ')),
+      p: esc((x.d.nombre || '') + ' · ' + x.motivo), t: x.d.version || '', tc: 'a',
+      acciones: [{ label: 'Compartir', onclick: "dimiproCompartir('" + String(x.d.clave).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "')", primary: true }]
+        .concat(x.d.drive ? [{ label: 'Ver', onclick: "window.open('" + escaparHtml(docLinkSeguro(x.d.drive)) + "','_blank')" }] : []) })),
+    nota: 'n8n copia solo lo seguro a la carpeta de Dimipro. Esto no lo copió (dudoso o con un problema). La FC del proveedor nunca aparece acá: no se comparte.' });
   add({ id: 'libera_mail', nivel: 'hoy', ico: '📬', tit: 'Liberaciones por mail para revisar', unidad: 'mail', que: 'el forwarder liberó una parte y no dice cuáles',
     items: lbmPendientes().map(p => ({ key: p.key, sinCheck: true, q: esc(lbmTitulo(p) + ' · ' + p.filas.length + ' carga' + (p.filas.length > 1 ? 's' : '') + ' en el pedido'),
       p: esc(lbmDetalle(p)), t: 'revisar', tc: 'a', accion: { label: 'Ver mail', onclick: "lbmVerMail('" + p.hilo + "')" } })),
@@ -6785,7 +6867,7 @@ function renderHoy(){
           + (it.sinCheck ? '' : '<input type="checkbox"' + (off ? '' : ' checked') + ' onchange="hoyMarcar(\'' + esc(it.key).replace(/'/g, '&#39;') + '\')" aria-label="Incluir">')
           + '<div><div class="iq">' + it.q + '</div><div class="ip">' + it.p + '</div></div>'
           + '<div class="ia">' + (it.t ? '<span class="hoy-t ' + (it.tc || 'g') + '">' + esc(it.t) + '</span>' : '')
-          + (it.accion ? '<button class="btn" onclick="' + it.accion.onclick + '">' + esc(it.accion.label) + '</button>' : '') + '</div></div>';
+          + (it.acciones || (it.accion ? [it.accion] : [])).map(b => '<button class="btn' + (b.primary ? ' primary' : '') + '" onclick="' + b.onclick + '">' + esc(b.label) + '</button>').join('') + '</div></div>';
       });
       h += '<div class="hoy-pie"><span class="hnota">' + esc(g.nota || '') + '</span>';
       (g.acciones || []).forEach((a, ai) => {
@@ -10404,6 +10486,8 @@ async function lbmCargar(forzar){
       const l = (d && d.detalle && d.detalle.liberaciones) || {};
       _lbm.revisar = Array.isArray(l.revisar) ? l.revisar : []; _lbm.hechas = Array.isArray(l.hechas) ? l.hechas : []; _lbm.ms = l.ms || 0; _lbm.ultima = Date.now();
       _lbm.docsFecha = d ? String(d.fecha || '') : ''; _lbm.docsLeido = true;
+      const cb = (d && d.detalle && d.detalle.cobros) || {};
+      _cob.avisos = Array.isArray(cb.avisos) ? cb.avisos : []; _cob.ms = cb.ms || 0;
     }
   }catch(e){ console.warn('Liberaciones por mail:', e); }
   finally{ _lbm.cargando = false; }
@@ -10474,6 +10558,136 @@ function lbmCajaHtml(){
       + '<div class="ia"><button class="btn primary" onclick="lbmVerMail(\'' + esc(p.hilo) + '\')">Ver mail</button>'
       + '<button class="btn" onclick="lbmDescartar(\'' + esc(p.key) + '\')" title="Ya lo vi: no mostrarlo más (solo en este navegador)">Ya lo vi</button></div></div>').join('')
     + '</div>';
+}
+
+// ─── COBROS QUE LLEGAN POR MAIL (21/12/2026) ────────────────────────────────────
+// Pedido del usuario: que se vea cuando un mail dice que una factura se cobró, SIN marcarlo solo ("que lo tire ahí").
+// n8n (workflow Documentos, rama "Cobro: ...", n8n/codigo/cob_*.js) lee dos fuentes fijas, cada una de un negocio: las
+// acreditaciones de Ornella (AXT) y los "INGRESO DE DIVISAS - BZ" de Newsan (Buzaram), y también los clientes que contestan
+// el reclamo diciendo que pagaron. Lo deja en la marca de la corrida (N8N_ESTADO, detalle.cobros); el hub busca esas facturas
+// SOLO en la planilla del negocio abierto. La fecha de cobro la pone una persona con "Marcar cobradas" (confirmación, la
+// fecha se puede cambiar, se relee la fila y queda en el LOG). Lo parcial, lo que falta o lo que ya tiene fecha no se toca.
+// Maqueta: docs/maquetas/cobros-detectados.html.
+const COB_DESCARTADOS = 'hub_cobro_mail_descartados';
+const COB_DIAS_DICE_PAGO = 14;          // un "ya pagamos" se muestra 14 días (después, si no entró, vuelve el reclamo normal)
+var _cob = { avisos: [], ms: 0 };
+function cobDescartados(){ try{ return new Set(JSON.parse(localStorage.getItem(COB_DESCARTADOS) || '[]')); }catch(e){ return new Set(); } }
+// Números de factura de una celda: "15624, 15625, 15626" -> [15624, 15625, 15626]; "A4851" o "A00004851" -> [4851]
+function cobNumeros(v){ return (String(v || '').match(/\d{3,}/g) || []).map(x => String(parseInt(x, 10))); }
+function cobFilasNegocio(){ return allRows.concat(filasCerradas()); }
+function cobTieneFecha(r){ return !!String(r[getCobroRealCol()] || '').trim(); }
+function cobAvisos(tipo){
+  const neg = lbmNegocio(), desc = cobDescartados();
+  return (_cob.avisos || []).filter(a => a && a.negocio === neg && a.tipo === tipo && !desc.has(a.key));
+}
+// Qué cargas toca una acreditación: por fila, si está completa (todas sus facturas nombradas, ninguna parcial) y sin fecha.
+function cobAnalizar(a){
+  const pedidas = new Map((a.facturas || []).map(f => [String(parseInt(f.n, 10)), f]));
+  const usadas = new Set(), filas = [];
+  let suma = 0, sumaOk = true;
+  cobFilasNegocio().forEach(r => {
+    const inv = cobNumeros(r[COL.INVOICE_CLIENTE]), serv = COL.INVOICE_FC_SERV >= 0 ? cobNumeros(r[COL.INVOICE_FC_SERV]) : [];
+    const toca = inv.concat(serv).filter(n => pedidas.has(n));
+    if(!toca.length) return;
+    toca.forEach(n => usadas.add(n));
+    const faltan = [...new Set(inv.concat(serv))].filter(n => !pedidas.has(n));
+    const parciales = toca.filter(n => pedidas.get(n).parcial);
+    const invOk = inv.length && inv.every(n => pedidas.has(n)), servOk = serv.length && serv.every(n => pedidas.has(n));
+    const imp = (invOk ? (parseSheetNum(r[COL.TOTAL_CFR_ORIG]) || 0) : 0) + (servOk && !serv.every(n => inv.indexOf(n) >= 0) ? (parseSheetNum(r[COL.PRICE_SERV]) || 0) : 0);
+    if(!imp) sumaOk = false;
+    suma += imp;
+    const estado = cobTieneFecha(r) ? 'cobrada' : (parciales.length || faltan.length) ? 'revisar' : 'ok';
+    filas.push({ r, estado, faltan, parciales });
+  });
+  const noEstan = [...pedidas.keys()].filter(n => !usadas.has(n));
+  const dif = a.monto && sumaOk && !noEstan.length ? Math.round((a.monto - suma) * 100) / 100 : null;
+  return { filas, noEstan, suma, dif, cierra: dif !== null && Math.abs(dif) <= Math.max(5, a.monto * 0.003) };
+}
+// Las acreditaciones que todavía tienen algo sin fecha de cobro en la planilla del negocio abierto
+function cobPendientes(){
+  return cobAvisos('acreditacion').map(a => Object.assign({ a }, cobAnalizar(a))).filter(x => x.filas.some(f => f.estado !== 'cobrada'));
+}
+// El cliente dijo que pagó: las cargas del reclamo (cliente + factura o BL nombrados en el mail del hub) que siguen sin fecha
+function cobDicePago(){
+  const lim = Date.now() - COB_DIAS_DICE_PAGO * 864e5;
+  return cobAvisos('dice_pago').filter(a => a.fechaMs >= lim).map(a => {
+    const cli = lbmNorm(a.cliente), refs = String(a.refs || '');
+    const filas = allRows.filter(r => {
+      const c = lbmNorm(r[COL.CUSTOMER]);
+      if(!c || !cli || !(c === cli || (c.length >= 3 && cli.indexOf(c) >= 0) || (cli.length >= 3 && c.indexOf(cli) >= 0))) return false;
+      const toks = (String(r[COL.INVOICE_CLIENTE] || '') + ' ' + String(COL.INVOICE_FC_SERV >= 0 ? r[COL.INVOICE_FC_SERV] || '' : '')).toUpperCase().match(/[A-Z]?\d{3,}/g) || [];
+      const bl = lbmNorm(r[COL.BL]);
+      return toks.some(t => refs.indexOf(t) >= 0) || (bl.length >= 6 && refs.indexOf(bl) >= 0);
+    });
+    return filas.length ? { a, filas } : null;
+  }).filter(Boolean);
+}
+// Cargas que no hay que reclamar: ya llegó la acreditación (falta marcarla) o el cliente dijo hace poco que pagó
+function cobNoReclamar(){
+  const s = new Set();
+  cobPendientes().forEach(x => x.filas.filter(f => f.estado === 'ok').forEach(f => s.add(f.r._sheetRow)));
+  const lim = Date.now() - COBRO_DIAS_ENTRE_RECLAMOS * 864e5;
+  cobDicePago().filter(x => x.a.fechaMs >= lim).forEach(x => x.filas.forEach(r => s.add(r._sheetRow)));
+  return s;
+}
+const cobId = v => String(v || '').replace(/[^\w:.\-]/g, '');   // ids de Gmail / claves de n8n, para ponerlos en un onclick
+const cobUsd = n => 'USD ' + Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function cobFilaTxt(r){ const v = c => String(r[c] || '').trim(); return 'Fila ' + r._sheetRow + ' · ' + (v(COL.CUSTOMER) || '—') + ' · FC ' + (v(COL.INVOICE_CLIENTE) || '—') + (COL.INVOICE_FC_SERV >= 0 && v(COL.INVOICE_FC_SERV) ? ' / ' + v(COL.INVOICE_FC_SERV) : '') + (v(COL.BL) ? ' · BL ' + v(COL.BL) : ''); }
+function cobDescartar(key){
+  const s = cobDescartados(); s.add(key);
+  (_cob.avisos || []).forEach(a => { if(cobId(a.key) === key) s.add(a.key); });
+  try{ localStorage.setItem(COB_DESCARTADOS, JSON.stringify([...s].slice(-300))); }catch(e){}
+  showToast('Listo: no se vuelve a mostrar (solo en este navegador).', 'info');
+  lbmAvisar();
+}
+const cobAIso = t => { const m = String(t || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : ''; };
+const cobDeIso = t => { const m = String(t || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? m[3] + '/' + m[2] + '/' + m[1] : ''; };
+async function cobMarcar(key){
+  if(!accessToken){ alert('Conectate con Google primero para escribir en la planilla.'); return; }
+  const x = cobPendientes().find(p => cobId(p.a.key) === key);
+  const filas = x ? x.filas.filter(f => f.estado === 'ok').map(f => f.r) : [];
+  if(!filas.length){ showToast('No quedan cargas para marcar en este aviso.', 'info'); return; }
+  const a = x.a, col = getCobroRealCol(), e = escaparHtml;
+  const nom = String((encabezadosCargas() || [])[col] || 'Fecha de cobro').trim();
+  const otras = x.filas.filter(f => f.estado === 'revisar');
+  const detalle = '<div style="margin-bottom:10px;"><label>Fecha de cobro: <input type="date" id="cob-fecha" value="' + e(cobAIso(a.fecha)) + '"></label>'
+    + ' <span style="color:var(--text3);">la del aviso (' + e(a.de || 'mail') + '); cambiala si hace falta</span></div>'
+    + filas.map(r => '<div>' + e(cobFilaTxt(r)) + '</div>').join('')
+    + (otras.length ? '<div style="color:var(--text3);margin-top:8px;">No se tocan (pago parcial o falta otra factura): ' + otras.map(f => 'fila ' + f.r._sheetRow).join(', ') + '</div>' : '');
+  const ok = await showConfirm('¿Poner la fecha de cobro?', 'En la planilla de ' + getNegocioConfig().label + ', columna "' + nom + '", en ' + filas.length + ' carga' + (filas.length === 1 ? '' : 's')
+    + '. Antes de escribir se relee cada fila: si alguna ya tiene fecha, no se toca.', { icono: '💵', okLabel: 'Sí, marcar', detalle });
+  if(!ok) return;
+  const inp = document.getElementById('cob-fecha');
+  const fecha = cobDeIso(inp && inp.value) || a.fecha;
+  if(!parseDate(fecha)){ alert('La fecha no es válida. No se cambió nada.'); return; }
+  let fresco;
+  try{ fresco = await releerFilasCarga(filas.map(r => r._sheetRow), true); }
+  catch(err){ alert('No pude releer la planilla antes de escribir: ' + err.message); return; }
+  const nc = getNegocioConfig(), hoja = nc.sheetName || cfg.sheetName, saltadas = [], data = [];
+  filas.forEach(r => {
+    const fr = (fresco[r._sheetRow] || {}).valores || [];
+    const igual = c => String(fr[c] || '').trim() === String(r[c] || '').trim();
+    if(!igual(COL.BL) || !igual(COL.INVOICE_CLIENTE)){ saltadas.push('Fila ' + r._sheetRow + ': cambió en la planilla mientras tanto'); return; }
+    if(String(fr[col] || '').trim()){ saltadas.push('Fila ' + r._sheetRow + ': ya tiene fecha de cobro (' + String(fr[col]).trim() + ')'); return; }
+    data.push(r);
+  });
+  if(data.length){
+    const resp = await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + (nc.sheetId || cfg.sheetId) + '/values:batchUpdate', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data: data.map(r => ({ range: hoja + '!' + colIndexToLetter(col) + r._sheetRow, values: [[fecha]] })) })
+    });
+    if(!resp.ok){ alert('No se pudo escribir en la planilla. No se cambió nada.'); return; }
+    data.forEach(r => { r[col] = fecha; });
+    allRows = allRows.filter(r => !isClosed(r));
+    _dataVersion++; _hoyCache = null;
+    const v = c => [...new Set(data.map(r => String(r[c] || '').trim()).filter(Boolean))].join(', ');
+    await appendLog({ fc: v(COL.INVOICE_CLIENTE), fcServ: COL.INVOICE_FC_SERV >= 0 ? v(COL.INVOICE_FC_SERV) : '', bl: v(COL.BL), customer: v(COL.CUSTOMER),
+      accion: 'cobro marcado (aviso por mail)', detalle: 'fecha de cobro ' + fecha + ' en filas ' + data.map(r => r._sheetRow).join(', ') + ' · aviso de ' + (a.de || '?') + ' del ' + (a.fecha || '') + (a.monto ? ' por ' + cobUsd(a.monto) : '') });
+  }
+  if(saltadas.length) alert('Quedaron sin cambiar:\n' + saltadas.join('\n'));
+  showToast('💵 Fecha de cobro puesta en ' + data.length + ' carga' + (data.length === 1 ? '' : 's'), data.length ? 'ok' : 'info');
+  lbmAvisar();
+  if(currentView !== 'hoy' && currentView !== 'liberaciones' && !formularioAbierto()) renderView(currentView);
 }
 
 // ─── AVISOS DE LO QUE HIZO n8n SOLO (15/12/2026) ─────────────────────────────
@@ -11136,7 +11350,8 @@ async function reclamarCobranzaBulk(rowIndices){
   const reciprocaBulk=getReciprocaCC().split(',');
 
   const plural=rows.length>1;
-  const intro=plural?'los siguientes pagos':'el siguiente pago';
+  const nRec=Math.max(0,...rows.map(cobroReclamosPrevios));
+  const ultRec=rows.map(cobroUltimaFecha).filter(Boolean).sort((a,b)=>(parseDate(b)||0)-(parseDate(a)||0))[0]||'';
 
   const lines=rows.map(row=>{
     const inv1=(row[COL.INVOICE_CLIENTE]||'').trim();
@@ -11149,8 +11364,8 @@ async function reclamarCobranzaBulk(rowIndices){
   // Build dates string - single if all same, comma separated if different
   const dates=[...new Set(rows.map(r=>fmtDate(r[getCobroCol()])).filter(Boolean))];
   const datesStr=dates.length===1?dates[0]:dates.join(', ');
-  const subject=`Consulta de pago - ${customer} - ${marcaDelNegocio()} - Vencimiento ${datesStr}`;
-  const body=`${getSaludoReclamo(customer,'es')},\n\nNos comunicamos para consultar respecto a ${intro}:\n\n${lines}\n\nAgradecemos confirmar estado del pago.`;
+  const subject=cobroPrefijoAsunto(nRec)+`Consulta de pago - ${customer} - ${marcaDelNegocio()} - Vencimiento ${datesStr}`;
+  const body=cobroCuerpoReclamo(getSaludoReclamo(customer,'es'), plural, lines, nRec, ultRec);
 
   modalData={rowIndices, isBulk:true, mailType:'reclamo_cobro', customer, rows};
   document.getElementById('lang-en').classList.remove('active');
@@ -13665,10 +13880,12 @@ function buildMailBody(mailType,d,lang){
       en:{subject:`Promissory note - ${d.negocio} / BL: ${d.bl}`,body:`${hi},\n\nWe kindly request the signing and return of the promissory note for:\n\nShipment: ${d.negocio}\nCustomer: ${d.customer}\nBL: ${d.bl}\nBooking: ${d.booking}\nContainer(s): ${d.containers}\nVessel: ${d.vessel}\nETA: ${d.etaFmt}${invLine}\n\n${bye}`},
       es:{subject:`Pagaré - ${d.negocio} / BL: ${d.bl}`,body:`${hi},\n\nLe solicitamos la firma y devolución del pagaré correspondiente al siguiente embarque:\n\nNegocio: ${d.negocio}\nCliente: ${d.customer}\nBL: ${d.bl}\nBooking: ${d.booking}\nContainer(s): ${d.containers}\nBuque: ${d.vessel}\nETA: ${d.etaFmt}${invLine}\n\n${bye}`}
     },
-    reclamo_cobro:{
-      en:{subject:`Consulta de pago - ${d.customer} - ${marcaDelNegocio()} - Vencimiento ${d.paymentDueFmt}`,body:`${saludoReclamo},\n\nNos comunicamos para consultar respecto al siguiente pago:\n\nCliente: ${d.customer}\nInvoice: ${d.inv1||d.bl}${d.inv2?'\nFC Servicios: '+d.inv2:''}\nFecha de vencimiento: ${d.paymentDueFmt}\n\nAgradecemos confirmar estado del pago.`},
-      es:{subject:`Consulta de pago - ${d.customer} - ${marcaDelNegocio()} - Vencimiento ${d.paymentDueFmt}`,body:`${saludoReclamo},\n\nNos comunicamos para consultar respecto al siguiente pago:\n\nCliente: ${d.customer}\nInvoice: ${d.inv1||d.bl}${d.inv2?'\nFC Servicios: '+d.inv2:''}\nFecha de vencimiento: ${d.paymentDueFmt}\n\nAgradecemos confirmar estado del pago.`}
-    },
+    reclamo_cobro:(() => {
+      const lin = `Cliente: ${d.customer}\nInvoice: ${d.inv1||d.bl}${d.inv2?'\nFC Servicios: '+d.inv2:''}\nFecha de vencimiento: ${d.paymentDueFmt}`;
+      const t = { subject: cobroPrefijoAsunto(d.reclamoN || 0) + `Consulta de pago - ${d.customer} - ${marcaDelNegocio()} - Vencimiento ${d.paymentDueFmt}`,
+        body: cobroCuerpoReclamo(saludoReclamo, false, lin, d.reclamoN || 0, d.reclamoUlt || '') };
+      return { en: t, es: Object.assign({}, t) };
+    })(),
     solicitar_liberacion:{
       en:{subject:`Release request - ${d.exporter||d.customer} - ${d.negocioLabel||'AXT'} - ETA ${d.etaFmt}`,body:`Dear,\n\nWe kindly request the release of the following shipment:\n\nExporter: ${d.exporter||d.customer}\nCustomer: ${d.customer}\nBL: ${d.bl}\nBooking: ${d.booking}\nContainer(s): ${d.containers}\nVessel: ${d.vessel}\nPort: ${d.port}\nETA: ${d.etaFmt}\n\n@${d.contraparte||'la contraparte'} Please confirm to proceed with the release.`},
       es:{subject:`Solicitud de liberación - ${d.exporter||d.customer} - ${d.negocioLabel||'AXT'} - ETA ${d.etaFmt}`,body:`Estimado/a,\n\nSolicitamos la liberación del siguiente embarque:\n\nExporter: ${d.exporter||d.customer}\nCliente: ${d.customer}\nBL: ${d.bl}\nBooking: ${d.booking}\nContainer(s): ${d.containers}\nBuque: ${d.vessel}\nPuerto: ${d.port}\nETA: ${d.etaFmt}\n\n@${d.contraparte||'la contraparte'} Por favor, dar el ok para proceder con la liberación.\n\nQuedamos a la espera de confirmación.`}
@@ -13806,7 +14023,9 @@ function openMailModal(rowIdx, mailType){
     inv1:(row[COL.INVOICE_CLIENTE]||'').trim(),
     inv2:(row[COL.INVOICE_FC_SERV]||'').trim(),
     contraparte:((contraparteDeHoja()||{}).nombre)||'',
-    negocioLabel:(negocioActivo==='buzaram'?'Buzaram':'AXT')
+    negocioLabel:(negocioActivo==='buzaram'?'Buzaram':'AXT'),
+    reclamoN: mailType==='reclamo_cobro' ? cobroReclamosPrevios(row) : 0,
+    reclamoUlt: mailType==='reclamo_cobro' ? cobroUltimaFecha(row) : ''
   };
   // Default ES for: liberacion (Transcargo) + Italian group customers
   const GRUPO_ITALIA_KEYS=['pata','forlivese','nutitaly','dimipro','arsal'];
@@ -13878,6 +14097,16 @@ async function sendDraft(){
   const cc=document.getElementById('modal-cc').textContent;
   const {mailType,d,rowIdx,isBulk,rowIndices,rows:bulkRows}=modalData;
 
+  // Reclamo de cobro: la FC al cliente adjunta, si está en Documentos (17/12/2026)
+  let cobroFc = null;
+  if(mailType==='reclamo_cobro' && accessToken){
+    const filasR = (isBulk && rowIndices ? rowIndices : [rowIdx]).map(i => filaPorIdx(i)).filter(Boolean);
+    if(!_docsListo){ try{ await cargarDocumentos(); }catch(e){ console.warn('Reclamo, documentos:', e); } }
+    if(_docsListo) cobroFc = cobroFacturasDe(filasR);
+  }
+  const cobroDet = !cobroFc ? (mailType==='reclamo_cobro' && accessToken ? '<div style="margin-top:6px;color:var(--warn);">\u26a0 No pude leer la pestaña ' + HOJA_DOCUMENTOS + ': sale sin la factura adjunta.</div>' : '')
+    : '<div style="margin-top:6px;"><span style="color:var(--text3);">Adjuntos:</span> ' + (cobroFc.lista.length ? cobroFc.lista.map(a => '📎 ' + escaparHtml(a.nombre)).join('<br>') : 'ninguno') + '</div>'
+      + (cobroFc.faltan.length ? '<div style="color:var(--warn);">\u26a0 No está en Documentos la factura de: ' + escaparHtml(cobroFc.faltan.join(', ')) + '. Sumala a mano.</div>' : '');
   // Mostrar a quien le va antes de crear el borrador
   const esLib = mailType==='solicitar_liberacion';
   const okDraft = await showConfirm(
@@ -13888,12 +14117,19 @@ async function sendDraft(){
       detalle:'<div><span style="color:var(--text3);">Para:</span> <b>'+to+'</b></div>'
             + '<div><span style="color:var(--text3);">CC:</span> <b>'+(cc||'—')+'</b></div>'
             + '<div style="margin-top:4px;"><span style="color:var(--text3);">Asunto:</span> '+subject+'</div>'
-            + (isBulk&&rowIndices?'<div style="margin-top:4px;color:var(--accent);"><b>'+rowIndices.length+' cargas</b> en este mail</div>':'') }
+            + (isBulk&&rowIndices?'<div style="margin-top:4px;color:var(--accent);"><b>'+rowIndices.length+' cargas</b> en este mail</div>':'') + cobroDet }
   );
   if(!okDraft) return;
 
   // Crear draft en Gmail (si no se pudo, no se anota nada: sin Google se copia al portapapeles y se sigue como antes)
-  const hechoDraft = await createGmailDraft(to, cc, subject, body);
+  let hechoDraft;
+  if(cobroFc && cobroFc.lista.length){
+    showToast('Bajando las facturas de Drive...');
+    const baj = await bajarAdjuntosFC(cobroFc.lista);
+    hechoDraft = await createGmailDraftHtml(to, cc, subject, body,
+      '<div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#222;white-space:pre-wrap;">' + escaparHtml(body) + '</div>', baj.ok);
+    if(hechoDraft && baj.fallan.length) showToast('Borrador creado, pero no pude adjuntar: ' + baj.fallan.join('; ') + '. Sumala a mano.', 'warn', 9000);
+  } else hechoDraft = await createGmailDraft(to, cc, subject, body);
   if(!hechoDraft && accessToken) return;
 
   if(isBulk && rowIndices && mailType==='reclamo_cobro'){
@@ -14088,7 +14324,8 @@ function docDeFila(f, rn){
     servicios: !!extra.servicios, controles: Array.isArray(extra.controles) ? extra.controles : [],
     version: extra.version === 'draft' || extra.version === 'final' ? extra.version : '', versionPor: String(extra.versionPor || ''),
     // Propuesta del revisor con IA para lo que quedó sin carga: { negocio, filas, confianza, razon } o { ninguna, razon }
-    propuesta: extra.propuesta && typeof extra.propuesta === 'object' ? extra.propuesta : null, _rn: rn };
+    propuesta: extra.propuesta && typeof extra.propuesta === 'object' ? extra.propuesta : null,
+    dimipro: extra.dimipro && typeof extra.dimipro === 'object' ? extra.dimipro : null, _extra: extra, _rn: rn };
 }
 async function cargarDocumentos(){
   if(!accessToken || !cfg.hubSheetId) return;
@@ -14329,6 +14566,7 @@ function docsEstadoCarga(row){
     // reconocido por dentro (el nombre no decía qué era, ej. "483843.pdf"): se muestra el nombre del archivo entre paréntesis
     const chipDe = (x, estado) => x.d
       ? { k: s.k, estado, link: docLinkSeguro(x.d.drive), num: x.d.numero, arch: /contenido/.test(x.d.via || '') ? x.d.nombre : '', version: x.v, por: x.d.versionPor || '', nombre: x.d.nombre || '',
+          dimi: dimiproDeChip(ds, x.d, row),
           aviso: (x.d.controles || []).filter(c => c && c.aviso).map(c => String(c.aviso)).join(' · ') }
       : { k: s.k, estado, link: docLinkSeguro(x.c.l), num: x.c.n, arch: x.c.a, carpeta: lectura.fecha, version: x.v, por: x.c.vp || '', nombre: x.c.a || '' };
     if(mejor && mejor.v !== 'draft') return chipDe(mejor, 'ok');
@@ -14357,8 +14595,9 @@ function docChip(c){
   if(c.estado === 'no') return '<span class="dc dc-no" title="Todavía no llegó">' + lab + '</span>';
   if(c.estado === 'draft'){
     const t = escaparHtml(docVersionTxt(c) + (c.nombre ? ' · ' + c.nombre : '') + (c.carpeta ? ' · carpeta leída ' + carpFechaCorta(c.carpeta) : ''));
-    return c.link ? '<a class="dc dc-dr" href="' + escaparHtml(c.link) + '" target="_blank" rel="noopener" title="' + t + ' · abrir el PDF en Drive">' + lab + num + tag + '</a>'
-                  : '<span class="dc dc-dr" title="' + t + '">' + lab + num + tag + '</span>';
+    const dm = c.dimi ? dimiproMarca(c.dimi) : '';
+    return c.link ? '<a class="dc dc-dr" href="' + escaparHtml(c.link) + '" target="_blank" rel="noopener" title="' + t + ' · abrir el PDF en Drive">' + lab + num + tag + dm + '</a>'
+                  : '<span class="dc dc-dr" title="' + t + '">' + lab + num + tag + dm + '</span>';
   }
   if(c.carpeta) return (c.link ? '<a class="dc dc-ok" href="' + escaparHtml(c.link) + '" target="_blank" rel="noopener"' : '<span class="dc dc-ok"')
     + ' title="Está en la carpeta de Drive (leída ' + escaparHtml(carpFechaCorta(c.carpeta)) + ')' + (c.arch ? ': ' + escaparHtml(c.arch) : '') + '. ' + escaparHtml(docVersionTxt(c)) + '">' + lab + (c.num ? ' <small>· ' + escaparHtml(String(c.num)) + '</small>' : '') + tag + (c.link ? '</a>' : '</span>');
@@ -14367,8 +14606,115 @@ function docChip(c){
   const tit = escaparHtml((c.estado === 'mal' ? 'No coincide con la planilla: ' + ((c.motivos || []).join(' · ') || 'sin detalle') : 'Llegó. ' + docVersionTxt(c)) + (c.aviso ? '. Ojo: ' + c.aviso : ''));
   if(c.aviso) num += ' <small class="dc-aviso" title="' + escaparHtml(c.aviso) + '">⚠</small>';
   if(c.estado === 'ok') num += tag;
+  if(c.dimi) num += dimiproMarca(c.dimi);
   return c.link ? '<a class="dc ' + cls + '" href="' + escaparHtml(c.link) + '" target="_blank" rel="noopener" title="' + tit + ' · abrir el PDF en Drive">' + lab + num + '</a>'
                 : '<span class="dc ' + cls + '" title="' + tit + ' (todavía sin link de Drive)">' + lab + num + '</span>';
+}
+
+// ── Carpeta compartida con DIMIPRO (pedido del usuario, 21/12/2026) ──
+// Dimipro maneja las cargas a Italia de estos clientes y ve todos sus documentos MENOS LA FC DE ARGEN A AXT, NUNCA.
+// n8n copia solo lo seguro a la carpeta espejo (n8n/codigo/dimipro_que_copiar.js) y anota en DOCUMENTOS (Extra.dimipro): { f, u, ya } o { f, no }.
+// Las listas son las mismas que en n8n y en el Apps Script (compartirDimipro); un test lo verifica. Solo AXT: Buzaram nunca.
+const DIMIPRO_CLIENTES = ['pata', 'forlivese', 'nutitaly', 'dimipro', 'arsal'];
+const DIMIPRO_TIPOS = ['bl', 'fc_axt', 'packing', 'origen', 'fito', 'jla', 'non_gmo', 'seguro', 'shipping', 'aviso_salida'];
+function dimiproEsCarga(row){
+  const c = String((row || {})[COL.CUSTOMER] || '').toLowerCase();
+  return negocioActivo === 'axt' && !!c && DIMIPRO_CLIENTES.some(k => c.indexOf(k) >= 0);
+}
+function dimiproPareceFcProveedor(d){
+  return !d || d.tipo === 'fc_proveedor' || /^FAC|FACTURA|COMPTIPO|^\d{1,2}-\d{3,5}(\s*\(\d+\))?\.PDF$/i.test(String(d.nombre || '').trim());
+}
+const dimiproLoTiene = d => !!(d && d.dimipro && !d.dimipro.no);
+// Lo que se muestra en el chip del documento: si Dimipro lo tiene, si no se pudo, o que no va (la FC del proveedor).
+function dimiproDeChip(ds, d, row){
+  if(!dimiproEsCarga(row)) return null;
+  if(dimiproPareceFcProveedor(d)) return { no_va: true };
+  const ok = (ds || []).filter(dimiproLoTiene), fin = ok.find(x => x.version === 'final');
+  if(fin || (ok.length && d.version !== 'final')) return { ok: true, f: (fin || ok[0]).dimipro.f || '', draft: !fin && ok.every(x => x.version === 'draft') && d.version === 'final' };
+  if(ok.length) return { ok: true, draft: true, f: ok[0].dimipro.f || '' };
+  if(d.dimipro && d.dimipro.no) return { no: d.dimipro.no, clave: d.clave };
+  return null;   // anterior a la carpeta compartida (solo de ahora en más): no se dice nada
+}
+function dimiproMarca(m){
+  const f = m.f ? ' (' + String(m.f).slice(8, 10) + '/' + String(m.f).slice(5, 7) + ')' : '';
+  if(m.no_va) return ' <small class="dc-dimi" title="No va a Dimipro: la FC del proveedor nunca se comparte">· no va a Dimipro</small>';
+  if(m.ok && m.draft) return ' <small class="dc-dimi dc-dimi-no" title="Dimipro tiene solo el draft' + f + '. Llegó el final y no se le copió">· Dimipro: draft</small>';
+  if(m.ok) return ' <small class="dc-dimi dc-dimi-ok" title="Dimipro lo tiene en su carpeta' + f + '">· Dimipro ✓</small>';
+  if(m.no) return ' <small class="dc-dimi dc-dimi-no" title="' + escaparHtml('Dimipro no lo tiene: ' + m.no) + '">· Dimipro no lo tiene</small>';
+  return '';
+}
+// Para hacer hoy: documentos de cargas de Dimipro que llegaron y Dimipro no tiene (no se copiaron solos), o el final cuando Dimipro tiene el draft.
+function dimiproPendientes(){
+  if(negocioActivo !== 'axt' || !_docsListo) return [];
+  const out = [];
+  _docs.forEach(d => {
+    if(d.negocio !== 'axt' || DOC_SIN_SET.indexOf(d.estado) >= 0 || !d.filas.length || dimiproPareceFcProveedor(d) || DIMIPRO_TIPOS.indexOf(d.tipo) < 0) return;
+    const row = filaPorIdx(hoyIdxDeHoja(d.filas[0]));
+    if(!row || !dimiproEsCarga(row)) return;
+    const her = _docs.filter(x => x !== d && x.negocio === 'axt' && DOC_SIN_SET.indexOf(x.estado) < 0 && docTipoEfectivo(x, row) === docTipoEfectivo(d, row) && x.filas.indexOf(d.filas[0]) >= 0);
+    const tienen = her.filter(dimiproLoTiene);
+    if(d.dimipro && d.dimipro.no){
+      if(tienen.some(x => x.version === 'final' || x.version === d.version || !d.version)) return;   // ya tiene otro igual o mejor
+      out.push({ d, row, tit: 'Llegó y Dimipro no lo tiene', motivo: 'No se copió solo: ' + d.dimipro.no });
+    } else if(!d.dimipro && d.version === 'final' && tienen.length && tienen.every(x => x.version === 'draft')){
+      out.push({ d, row, tit: 'Llegó el final y Dimipro tiene el draft', motivo: 'El draft se le copió el ' + String(tienen[0].dimipro.f || '').slice(0, 10) });
+    }
+  });
+  return out;
+}
+// Compartir a mano lo que n8n no copió solo. El Apps Script vuelve a controlar todo (nunca la FC del proveedor, solo clientes de Dimipro,
+// el archivo tiene que estar en la carpeta de Italia de la carga). Confirma y anota en DOCUMENTOS.
+const dimiproFileId = d => (String((d || {}).drive || '').match(/\/d\/([A-Za-z0-9_-]+)/) || String((d || {}).drive || '').match(/[?&]id=([A-Za-z0-9_-]+)/) || [])[1] || '';
+// Lo de una carga que se puede compartir a mano: tipos de la lista, con el PDF en Drive, que Dimipro todavía no tiene. Nunca la FC del proveedor.
+function dimiproCompartibles(row){
+  if(!dimiproEsCarga(row)) return [];
+  return docsDeCarga(row).filter(d => DIMIPRO_TIPOS.indexOf(d.tipo) >= 0 && !dimiproPareceFcProveedor(d) && d.estado !== 'no_coincide' && dimiproFileId(d) && !dimiproLoTiene(d));
+}
+async function dimiproCompartir(clave){
+  const d = _docs.find(x => x.clave === clave);
+  if(!d) return;
+  return dimiproCompartirDocs([d]);
+}
+async function dimiproCompartirCarga(idx){
+  const row = filaPorIdx(idx);
+  const ds = dimiproCompartibles(row);
+  if(!ds.length){ showToast('Dimipro ya tiene todo lo de esta carga (o no hay PDFs en Drive para compartir).', 'ok'); return; }
+  return dimiproCompartirDocs(ds);
+}
+// Copia a la carpeta de Dimipro: confirma una vez con la lista, el Apps Script vuelve a controlar todo (nunca la FC del proveedor, solo clientes
+// de Dimipro, el archivo tiene que estar en la carpeta de Italia de la carga) y cada copia se anota en DOCUMENTOS; al final, una línea en el LOG.
+async function dimiproCompartirDocs(docs){
+  const malos = docs.filter(d => dimiproPareceFcProveedor(d));
+  if(malos.length){ showToast('Esto parece la FC del proveedor: no se comparte con Dimipro, nunca.', 'err'); docs = docs.filter(d => !dimiproPareceFcProveedor(d)); }
+  if(docs.some(d => DIMIPRO_TIPOS.indexOf(d.tipo) < 0)){ showToast('Hay un tipo de documento que no se comparte con Dimipro: se deja afuera.', 'err'); docs = docs.filter(d => DIMIPRO_TIPOS.indexOf(d.tipo) >= 0); }
+  if(docs.some(d => !dimiproFileId(d))){ showToast('Hay un documento sin el PDF en Drive: se deja afuera.', 'err'); docs = docs.filter(d => dimiproFileId(d)); }
+  const conFila = docs.map(d => ({ d, row: filaPorIdx(hoyIdxDeHoja(d.filas[0])) })).filter(x => x.row && dimiproEsCarga(x.row));
+  if(conFila.length < docs.length) showToast('Lo que no es de una carga de Dimipro se deja afuera.', 'err');
+  if(!conFila.length) return;
+  const lista = conFila.map(x => '• ' + (DOC_TIPOS[x.d.tipo] || x.d.tipo) + (x.d.version ? ' (' + x.d.version + ')' : '') + ': ' + (x.d.nombre || 'PDF') + ' · ' + String(x.row[COL.CUSTOMER] || '').trim() + ' ' + String(x.row[COL.LOTS] || '').trim()).join('\n');
+  const ok = await showConfirm('Compartir con Dimipro (' + conFila.length + ')',
+    'Se copia a la carpeta compartida con Dimipro, en la carpeta de cada carga (cliente / contrato / lote):\n\n' + lista + '\n\n'
+    + 'Dimipro lo va a poder ver. Tus archivos quedan donde están. Se anota en la pestaña DOCUMENTOS.');
+  if(!ok) return;
+  const p2 = n => String(n).padStart(2, '0');
+  let bien = 0, ya = 0; const fallas = [];
+  for(const x of conFila){
+    const d = x.d, row = x.row, cli = String(row[COL.CUSTOMER] || '').trim();
+    let lote = String(row[COL.LOTS] || '').trim(); if(/a\s*definir/i.test(lote)) lote = '';
+    const r = await callAppScriptRaw('compartirDimipro', { fileId: dimiproFileId(d), tipo: d.tipo, version: d.version || '', cliente: cli, puerto: String(row[COL.PORT] || ''), contrato: String(row[COL.CONTRACT_CLIENTE] || ''), lote });
+    if(!r || !r.ok || !(r.copiado || r.ya) || !r.url){ fallas.push((d.nombre || d.tipo) + ': ' + ((r && (r.motivo || r.error)) || (r && r.ok ? 'el Apps Script no tiene la acción de Dimipro (falta implementar la versión nueva)' : 'sin respuesta'))); continue; }
+    const ahora = new Date();
+    const reg = { f: ahora.getFullYear() + '-' + p2(ahora.getMonth() + 1) + '-' + p2(ahora.getDate()) + ' ' + p2(ahora.getHours()) + ':' + p2(ahora.getMinutes()), u: r.url, ya: !!r.ya, ruta: r.ruta || '', mano: true };
+    const extra = Object.assign({}, d._extra || {}, { dimipro: reg });
+    if(await docsEscribir(d, { Q: JSON.stringify(extra) })){ d.dimipro = reg; d._extra = extra; }
+    if(r.ya) ya++; else bien++;
+  }
+  _hoyCache = null;
+  await appendLog({ accion: 'compartir con Dimipro', customer: [...new Set(conFila.map(x => String(x.row[COL.CUSTOMER] || '').trim()))].join(', '),
+    detalle: bien + ' copiado' + (bien === 1 ? '' : 's') + (ya ? ', ' + ya + ' ya estaba' + (ya === 1 ? '' : 'n') : '') + (fallas.length ? ' · no: ' + fallas.join('; ') : '') });
+  if(fallas.length) showToast('Compartidos ' + (bien + ya) + ' de ' + conFila.length + '. No se pudo: ' + fallas.join(' · '), 'err');
+  else showToast(bien ? 'Compartido con Dimipro (' + bien + (ya ? ', ' + ya + ' ya los tenía' : '') + ')' : 'Dimipro ya los tenía', 'ok');
+  if(typeof renderHoy === 'function') try { renderHoy(); } catch(e){}
 }
 
 // ── Listas ──
@@ -14443,6 +14789,25 @@ function fcListaFaltan(row){
 }
 function fcSinPedir(row){
   return !!String(row[COL.CUSTOMER] || '').trim() && !(COL.LOMBARD >= 0 && String(row[COL.LOMBARD] || '').trim()) && !fcPedidoDe(row) && !fcLlego(row);
+}
+// ── Aviso al cliente con los documentos, aparte del pedido de FC (AXT, 17/12/2026) ──
+// La FC se pide con la FC del proveedor y el BL draft; el aviso lleva el set FINAL, que llega después. Un embarque (grupoKeyFC) aparece
+// cuando sus cargas sin aviso (Envío al cliente vacío) tienen el set final completo en Documentos (envioDocsPlan: nada falta y nada
+// está solo en draft). Solo cargas con ETA de los últimos AVISO_DIAS_ETA días o por venir, para no traer cargas viejas sin marcar.
+const AVISO_DIAS_ETA = 60;
+function avisosListosParaMandar(){
+  if(negocioActivo === 'buzaram' || typeof _docs === 'undefined' || !_docsListo || COL.CLIENTE_ENV < 0) return [];
+  const grupos = new Map();
+  allRows.forEach((row, idx) => {
+    if(!String(row[COL.CUSTOMER] || '').trim() || String(row[COL.CLIENTE_ENV] || '').trim()) return;
+    const eta = parseDate(row[COL.ETA]);
+    if(eta && (Date.now() - eta.getTime()) / 864e5 > AVISO_DIAS_ETA) return;
+    const k = grupoKeyFC(row);
+    if(!grupos.has(k)) grupos.set(k, { key: k, idxs: [], filas: [] });
+    const g = grupos.get(k); g.idxs.push(idx); g.filas.push(row);
+  });
+  return [...grupos.values()].map(g => Object.assign(g, { plan: envioDocsPlan(g.filas) }))
+    .filter(g => !g.plan.faltan.length && !g.plan.soloDraft.length && (g.plan.unidos.length + g.plan.aparte.length + g.plan.sueltos.length) > 0);
 }
 function fcListasParaPedir(){
   if(typeof _docs === 'undefined' || !_docsListo) return [];
@@ -14943,13 +15308,15 @@ function menuDocsHtml(row){
     const lab = escaparHtml(DOC_TIPOS[c.k] || c.k) + (c.num ? ' <small>· ' + escaparHtml(String(c.num)) + '</small>' : '') + (c.version && (c.estado === 'ok' || c.estado === 'draft') ? ' <span class="dm-ver">' + c.version + '</span>' : '');
     const tit = c.estado === 'draft' ? escaparHtml(docVersionTxt(c)) : c.estado === 'no' ? 'Falta' : c.estado === 'mal' ? escaparHtml('No coincide con la planilla: ' + ((c.motivos || []).join(' · ') || 'sin detalle')) : c.estado === 'planilla' ? 'Está en la planilla (el PDF no pasó por n8n)' : escaparHtml('Llegó. ' + docVersionTxt(c));
     const por = c.estado === 'mal' && c.clave ? '<button class="dm-por" role="menuitem" onclick="cerrarMenuDocs();docsVerPorQue(_docsRefs[' + docsRefClave(c.clave) + '])">Ver por qué</button>' : '';
-    return '<div class="dm-doc ' + c.estado + '" title="' + tit + '"><span class="i">' + icono[c.estado] + '</span>' + (c.link ? '<a href="' + escaparHtml(c.link) + '" target="_blank" rel="noopener">' + lab + '</a>' : '<span>' + lab + '</span>') + por + '</div>';
+    return '<div class="dm-doc ' + c.estado + '" title="' + tit + '"><span class="i">' + icono[c.estado] + '</span>' + (c.link ? '<a href="' + escaparHtml(c.link) + '" target="_blank" rel="noopener">' + lab + '</a>' : '<span>' + lab + '</span>') + (c.dimi ? dimiproMarca(c.dimi) : '') + por + '</div>';
   }).join('');
   const exp = String(row[COL.EXPORTER] || '').trim(), fwd = forwarderDeFila(row);
   const b = (txt, js, prim) => '<button class="' + (prim ? 'prim' : '') + '" role="menuitem" onclick="cerrarMenuDocs();' + js + '">' + txt + '</button>';
   let acc = '';
   if(r.prov.length) acc += b('✉ Reclamar a ' + escaparHtml(exp || 'el proveedor') + ' (' + r.prov.length + ' faltante' + (r.prov.length > 1 ? 's' : '') + ')', 'docsReclamar(' + idx + ',\'proveedor\')', true);
   if(r.bl) acc += b('✉ Pedir el BL a ' + escaparHtml(fwd || 'el forwarder'), 'docsReclamar(' + idx + ',\'bl\')', true);
+  const dimiN = dimiproCompartibles(row).length;
+  if(dimiN) acc += b('🇮🇹 Compartir con Dimipro (' + dimiN + ')', 'dimiproCompartirCarga(' + idx + ')', true);
   if(r.fcAxt.length) acc += b('📄 Solicitud de FC a ' + (negocioActivo === 'buzaram' ? 'Buzaram' : 'AXT'), 'solicitarFC(' + idx + ')');
   const nota = !r.faltan.length ? '<div class="dm-ok">✓ Están todos los documentos</div>'
     : '';
@@ -15016,7 +15383,12 @@ function carpNumeroPorNombre(nombre, tipo){
 // Draft o final de un documento: por el TEXTO del PDF (lo mas seguro) y, si no dice nada, por el NOMBRE del archivo. Devuelve { v: 'final' | 'draft' | '', por }.
 // Mismas reglas en el hub (versionDoc), en el lector de mails (n8n docs_leer.js) y en el de carpetas (n8n carpetas_clasificar.js): un test verifica que den lo mismo.
 // - BL de Maersk: el final dice "CERTIFIED TRUE COPY" (y el archivo se llama "<nro>_CertifiedTrueCopy.pdf"); el draft dice "VERIFY COPY".
-// - Fito: el draft dice "SOLICITUD" y el final "COPIA".
+// - House BL de Transcargo: el final dice "SAMPLE COPY" arriba y el draft "DRAFT" (los dos traen "non negotiable" y "Number of original"
+//   en la letra chica: eso no cuenta).
+// - Fito: el draft es la "SOLICITUD" (archivo "...-SOL.pdf"); el final es el certificado emitido, con "N° ARCF..." (archivo "...-OF.pdf";
+//   el sello "COPIA" es una marca de agua que no siempre sale en el texto).
+// - Certificado de origen: el draft dice "** NO VÁLIDO / NOT VALID **" donde va el número; el final está firmado y sellado
+//   (suele llegar escaneado, sin texto: "SCAN CO ..." en el nombre). Las FC de AXT y Buzaram son siempre finales (no se marcan).
 // - Cualquier documento: "DRAFT", "BORRADOR", "PROOF COPY", "FOR APPROVAL" es draft (en facturas "DRAFT" no cuenta: "sight draft" es una forma de pago).
 // El lector de PDF a veces parte las palabras ("VERIFY\nCOPY"): los sellos de varias palabras se buscan en el texto sin espacios.
 // Si hay señales de los dos lados no se decide; sin ninguna señal, tampoco ('': el hub lo muestra como llegado, sin decir final).
@@ -15028,11 +15400,14 @@ function versionDoc(tipo, nombre, texto) {
   if (c) {
     let fin = '', dra = '';
     if (c.indexOf('CERTIFIEDTRUECOPY') >= 0) fin = 'dice CERTIFIED TRUE COPY';
+    if (tipo === 'bl' && c.indexOf('SAMPLECOPY') >= 0) fin = fin || 'dice SAMPLE COPY';
     if (c.indexOf('VERIFYCOPY') >= 0) dra = 'dice VERIFY COPY';
     if (!factura && /\bDRAFT\b/.test(t)) dra = dra || 'dice DRAFT';
     if (/\bBORRADOR\b|PROOF\s+COPY|FOR\s+APPROVAL/.test(t)) dra = dra || 'dice que es un borrador';
+    if (/\bNO\s+V[AÁ]LIDO\b|\bNOT\s+VALID\b/.test(t)) dra = dra || 'dice NO VÁLIDO';
     if (tipo === 'fito') {
       if (/\bCOPIA\b/.test(t)) fin = fin || 'dice COPIA';
+      if (/ARCF\d{5,}/.test(c) && c.indexOf('SOLICITUD') < 0) fin = fin || 'es el certificado emitido (N° ARCF)';
       if (c.indexOf('SOLICITUD') >= 0) dra = dra || 'dice SOLICITUD';
     }
     const r = decidir(fin, dra);
@@ -15045,8 +15420,10 @@ function versionDoc(tipo, nombre, texto) {
   if (/\bDRAFT\b|BORRADOR|PRELIMINAR|FOR APPROVAL|\bPROOF\b|VERIFY\s*COPY/.test(n)) dra = 'el archivo dice que es un draft';
   if (tipo === 'fito') {
     if (/\bCOPIA\b/.test(n)) fin = fin || 'el archivo dice COPIA';
-    if (/SOLICITUD/.test(n)) dra = dra || 'el archivo dice SOLICITUD';
+    else if (/\bOF$/.test(n)) fin = fin || 'el archivo termina en -OF (el oficial)';
+    if (/SOLICITUD|\bSOL$/.test(n)) dra = dra || 'el archivo dice SOLICITUD';
   }
+  if (tipo === 'origen' && /\bSCAN\b/.test(n)) fin = fin || 'el archivo dice SCAN (el firmado, escaneado)';
   return decidir(fin, dra) || { v: '', por: '' };
 }
 // Un archivo de la carpeta: qué es por el nombre ("" = no se sabe) y si ya está en DOCUMENTOS
@@ -15276,7 +15653,7 @@ const PEDIDO_CARPETA_IA = 'Este archivo es de una carga de maní (comercio exter
   + 'aviso_salida = aviso de salida; proforma = factura proforma; planilla = planilla del despachante; otro = cualquier otra cosa.\n'
   + 'Un mismo PDF puede traer VARIOS documentos (por ejemplo, todo el set escaneado junto: BL, factura, packing, origen, fito...). Mirá todas las páginas y poné en "documentos" cada uno que aparezca, una sola vez por tipo.\n'
   + '"numero": el número principal de cada documento si se lee con seguridad (número de BL, de factura o de certificado), copiado exacto; si no, "". '
-  + '"version": "draft" si es un borrador para revisar (dice DRAFT, VERIFY COPY, BORRADOR, FOR APPROVAL; un fito que dice SOLICITUD), "final" si es el definitivo (un BL que dice CERTIFIED TRUE COPY u ORIGINAL; un fito que dice COPIA), "no_se" si no se ve. '
+  + '"version": "draft" si es un borrador para revisar (dice DRAFT, VERIFY COPY, BORRADOR, FOR APPROVAL; un fito que dice SOLICITUD), "final" si es el definitivo (un BL que dice CERTIFIED TRUE COPY, SAMPLE COPY u ORIGINAL -el original suele ser una foto o escaneo del papel con el sello ORIGINAL, marca de agua ORIGINAL repetida y firma-; un fito con N° ARCF o el sello COPIA; un certificado de origen firmado y sellado por la cámara, con número), "no_se" si no se ve. Un certificado de origen sin número, que dice NO VÁLIDO / NOT VALID y sin firmas es "draft". Ojo: la letra chica de casi todos los BL dice "non negotiable" y "Number of original Bill of Lading": eso no indica nada. '
   + '"motivo": una frase corta en español. No inventes.';
 async function carpLeerIA(){
   const res = _carp.res; if(!res) return;
@@ -18872,6 +19249,37 @@ async function mcVerificarCalidad(){
   finally{ _mc.verificando = false; }
   if(currentView === 'mails') renderBandeja();
 }
+// En segundo plano (al cargar y cada MC_LOTES_CADA_MIN): busca solo los lotes de Calidad de las cargas que dicen "A DEFINIR",
+// para que el boton "Mails de carga" se pinte sin tener que entrar. No escribe nada: completarlos sigue siendo con confirmacion.
+const MC_LOTES_CADA_MIN = 15;
+async function mcRefrescarLotesCalidad(forzar){
+  if(!accessToken || _mc.verificando || _mc.buscandoLotes || window.__sinAutoGuardado) return;
+  if(!forzar && _mc.lotesNeg === negocioActivo && _mc.lotesCuando && Date.now() - _mc.lotesCuando < MC_LOTES_CADA_MIN * 60000) return;
+  const nego = negocioActivo;
+  _mc.buscandoLotes = true;
+  try{
+    const lista = [];
+    const aDefinir = allRows.filter(r => String(r[COL.BOOKING] || '').trim() && /a definir/i.test(String(r[COL.LOTS] || ''))).slice(-12);
+    for(const r of aDefinir){
+      const bk = String(r[COL.BOOKING]).trim();
+      try{
+        const res = await gmailJson('messages?maxResults=8&q=' + encodeURIComponent('"' + bk + '" newer_than:90d'));
+        const acum = [];
+        for(const x of (res.messages || [])){
+          const msg = mcMensaje(await gmailJson('messages/' + x.id + '?format=full'));
+          mcFusionarLotes(acum, mcLeerLotesCalidad(mcSegmentoPlanilla(msg.texto, bk)));
+          if(acum.length && acum.every(l => !isNaN(l.netoKg))) break;
+        }
+        if(acum.length) lista.push({ row: r, booking: bk, lotes: acum });
+      }catch(e){ console.warn('Lotes de', bk, e); }
+    }
+    if(negocioActivo !== nego || _mc.verificando) return;   // cambiaron de negocio mientras tanto: no mezclar
+    _mc.lotes = lista; _mc.lotesNeg = nego; _mc.lotesCuando = Date.now();
+    mcBadge();
+    if(currentView === 'mails') renderBandeja();
+  }catch(e){ console.warn('Lotes de Calidad:', e); }
+  finally{ _mc.buscandoLotes = false; }
+}
 // Solo cuenta (sin leer adjuntos ni gastar IA): cuantos mails de carga todavia nadie proceso.
 async function mcRefrescarBadge(){
   if(!accessToken || !cfg.hubSheetId || _mc.cargando) return;
@@ -18883,14 +19291,18 @@ async function mcRefrescarBadge(){
     mcBadge();
   }catch(e){ console.warn('Badge mails:', e); }
 }
+// Lotes de Calidad para completar ("A DEFINIR" con lotes en un mail), solo si se buscaron en el negocio que está abierto.
+function mcLotesParaCompletar(){ return (_mc.lotesNeg === negocioActivo && _mc.lotes) ? _mc.lotes.length : 0; }
 function mcBadge(){
   const b = document.getElementById('badge-mails');
   if(!b) return;
-  const n = _mc.pendientes || 0;
+  const nCar = _mc.pendientes || 0, nLot = mcLotesParaCompletar(), n = nCar + nLot;
   b.textContent = n || ''; b.style.display = n ? '' : 'none';
-  // Con cargas detectadas el boton entero brilla (y en el celular, un punto en el menu)
+  // Con cargas detectadas o lotes de Calidad para completar el boton entero brilla (y en el celular, un punto en el menu)
   const nav = document.getElementById('nav-mails');
-  if(nav && nav.classList){ nav.classList.toggle('mc-hay', n > 0); nav.title = n ? n + ' carga' + (n === 1 ? '' : 's') + ' detectada' + (n === 1 ? '' : 's') + ' en los mails, para revisar' : ''; }
+  if(nav && nav.classList){ nav.classList.toggle('mc-hay', n > 0);
+    nav.title = [nCar ? nCar + ' carga' + (nCar === 1 ? '' : 's') + ' detectada' + (nCar === 1 ? '' : 's') + ' en los mails, para revisar' : '',
+      nLot ? 'Calidad mandó los lotes de ' + nLot + ' carga' + (nLot === 1 ? '' : 's') + ' que dice' + (nLot === 1 ? '' : 'n') + ' "A DEFINIR": completalos' : ''].filter(Boolean).join(' · '); }
   if(document.body && document.body.classList) document.body.classList.toggle('mc-hay', n > 0);
   if(typeof hoyBadge === 'function') hoyBadge();
   if(currentView === 'hoy' && typeof renderHoy === 'function' && !formularioAbierto()) renderHoy();
@@ -18915,6 +19327,7 @@ function mcCompararConCalidad(row, lotes, rows){
   return { rows, estado: difs.length ? 'difiere' : (pesosCompletos ? 'coincide' : 'sinpesos'), difs, difLots, difTns, suma, tnsCal: f(suma), pesosCompletos, lotesCal: lotes };
 }
 async function mcBuscarLotesPendientes(){
+  const negoBusqueda = negocioActivo;
   _mc.lotes = []; _mc.verif = []; _mc.lotesListos = false;
   const conBk = allRows.filter(r => String(r[COL.BOOKING] || '').trim());
   const aDefinir = conBk.filter(r => /a definir/i.test(String(r[COL.LOTS] || ''))).slice(-12);
@@ -18945,7 +19358,7 @@ async function mcBuscarLotesPendientes(){
       }
     }catch(e){ console.warn('Lotes de', bk, e); }
   }
-  _mc.lotesListos = true;
+  _mc.lotesListos = true; _mc.lotesNeg = negoBusqueda; mcBadge();
 }
 // Poner en la fila lo que paso Calidad (solo lo que difiere), con confirmacion y sin pisar lo que haya cambiado mientras tanto.
 async function mcCorregirConCalidad(k){
@@ -19010,7 +19423,7 @@ async function mcCompletarLotes(idx){
   if(!(await writeRow({ [COL.LOTS]: nuevo }, x.row._sheetRow))){ alert('No se pudo escribir en la planilla. No se cambió nada.'); return; }
   await appendLog({ fc: '', fcServ: '', bl: (x.row[COL.BL] || '').trim(), customer: (x.row[COL.CUSTOMER] || '').trim(), accion: 'lotes de Calidad', detalle: 'fila ' + x.row._sheetRow + ' - ' + nuevo });
   x.row[COL.LOTS] = nuevo; _dataVersion++;
-  _mc.lotes.splice(idx, 1);
+  _mc.lotes.splice(idx, 1); mcBadge();
   showToast('✓ Lotes completados en la fila ' + x.row._sheetRow, 'ok');
   renderBandeja();
 }
@@ -19632,6 +20045,12 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
+  { fecha:'21/12/2026', versiones:['docs-2026-12-21e'], cambio:'Dimipro: cada documento nuevo de una carga de Pata, Forlivese, Nutitaly, Dimipro o Arsal se copia solo a la carpeta compartida con Dimipro (misma ruta cliente / contrato / lote). Solo pasan BL, FC de AXT, packing, origen, fito, análisis, Non GMO, seguro, shipping y aviso de salida: la FC de Argen a AXT NUNCA (se frena por el tipo, por el nombre, por el texto y otra vez en el Apps Script). Lo que no se copió solo aparece en Para hacer hoy → Dimipro: compartir.', control:'Al llegar un BL o un CO de una carga de Pata (o Forlivese, Nutitaly, Dimipro, Arsal): en Documentos de la carga dice "Dimipro ✓" y el archivo está en la carpeta de Dimipro. Ninguna FAC… / CompTipo… en esa carpeta, nunca.' },
+  { fecha:'21/12/2026', versiones:['docs-2026-12-21c','docs-2026-12-21d'], cambio:'Cobros por mail: el saludo ("Buena,", "Buenas tardes!") ya no sale como cliente en las acreditaciones de Ornella, y el resumen de Newsan muestra el asunto, el importe y qué factura cancela, sin los "To:" del reenvío ni el logo. Los avisos ya leídos se releen una vez con la forma nueva (de a 15 hilos por vuelta).', control:'En Para hacer hoy → Cobros que llegaron por mail: ninguna tarjeta de AXT con cliente "Buena," y las de Buzaram sin direcciones de mail en el resumen.' },
+  { fecha: '21/12/2026', versiones: ['docs-2026-12-21b', 'carpetas-2026-12-21'], cambio: 'Documentos y Carpetas: draft o final aprendido de documentos reales. House BL de Transcargo: SAMPLE COPY es el final y DRAFT el draft. Fito: el certificado emitido (N° ARCF, archivo -OF) es el final y la SOLICITUD (-SOL) el draft. Certificado de origen: NO VÁLIDO / NOT VALID es draft y el escaneado firmado (SCAN CO) es el final. La IA sabe reconocer el BL ORIGINAL escaneado (sello y marca de agua ORIGINAL, firmado). La letra chica de los BL (non negotiable, Number of original) no cuenta.', control: 'Documentos: un fito -OF o un HBL de Transcargo nuevos aparecen con la marca final; tarjetas Documentos y Carpetas: versiones docs-2026-12-21b y carpetas-2026-12-21' },
+  { fecha: '21/12/2026', versiones: ['docs-2026-12-21'], cambio: 'Documentos: lee los mails de cobro (acreditaciones de Ornella para AXT, ingresos de divisas BZ de Newsan para Buzaram, y clientes que contestan el reclamo diciendo que pagaron) y los deja para Para hacer hoy. No escribe nada: la fecha de cobro la pone una persona desde el hub.' },
+  { fecha: '18/12/2026', versiones: ['docs-2026-12-18c'], cambio: 'Documentos: en las FC de AXT la descripción partida en dos renglones ("Split blanched" / "peanuts") se lee entera; antes daba "no coincide" el Producto.' },
+  { fecha: '18/12/2026', versiones: ['docs-2026-12-18', 'docs-2026-12-18b'], cambio: 'Documentos: se lee el número de los BL de Interglobo (house BL de Nutrin por Chile, "BL.pdf"): son las 7 cifras al lado de "Export References" (por ejemplo 9846196), como los que ya están en la planilla. Antes quedaban para revisar con "es un BL pero no pude leer su número" y el BL no se anotaba en Cargas (filas 246 y 248 de Buzaram)', control: 'Documentos: los BL.pdf de Marcela Novik (C-4918, C-4925) pasan a "anotado" y en Cargas de Buzaram aparecen 9846177 y 9846196; tarjeta Documentos: versión docs-2026-12-18' },
   { fecha: '17/12/2026', versiones: ['docs-2026-12-17', 'carpetas-2026-12-17'], cambio: 'Documentos y Carpetas: la constancia de cobertura del seguro (Integrity, "constancia_cobertura_...pdf") se reconoce como seguro. Antes se anotaba como BL porque tiene un renglón "Bill of lading / Air waybill / CRT" (pasó con el lote BLS0-260104-AP). Ahora el nombre con "cobertura" y el texto con "Insurance certificate", "The Insurer" o "Insured sum" dicen seguro antes de mirar si dice BL.', control: 'Documentos: una constancia de seguro nueva aparece como Seguro y no como BL; tarjetas Documentos y Carpetas: versiones docs-2026-12-17 y carpetas-2026-12-17' },
   { fecha: '16/12/2026', versiones: ['docs-2026-12-16'], cambio: 'Documentos: lo que queda para revisar se reintenta 7 días contados desde la fecha del mail. Antes se contaban desde la última vez que n8n lo miraba, y como cada reintento reiniciaba el plazo, lo viejo sin carga (BL de otras operaciones, documentos que no se atan a nada) se reintentaba para siempre y ocupaba los 20 lugares de cada vuelta. Además, lo que manda TIBA (otro negocio) y no se ata a ninguna carga de AXT ni de Buzaram queda registrado una sola vez y no se reintenta.', control: 'En DOCUMENTOS, lo "para revisar" con mail de hace más de 7 días deja de cambiar su fecha de proceso (columna C). Las corridas reintentan menos.' },
   { fecha: '15/12/2026', versiones: ['docs-2026-12-15g'], cambio: 'Documentos: cuando llegan varias FC de AXT para la misma fila (una invoice por contenedor, como la pasta de maní de 15914 y 15915), se anotan juntas con coma. Antes se escribían una por una en la misma celda y quedaba solo la última. Si la celda ya tiene la de otro contenedor de esa fila, la nueva se suma (nunca más números que contenedores, y solo si la celda sigue diciendo lo mismo). Las que se pisaron el 15/12 se vuelven a pasar una vez y se completan solas', control: 'Invoice Cliente de las filas 949, 950, 952 y 954 de AXT con todas sus facturas separadas por coma; en la campanita, un aviso por celda' },
@@ -20065,7 +20484,7 @@ function n8nPanelHtml(ahora){
 
 
 // Cada 5 minutos (con el hub abierto) se vuelve a contar cuantos mails de carga hay sin procesar.
-setInterval(() => { if(!window.__sinAutoGuardado && accessToken && !document.hidden){ mcRefrescarBadge(); lbmCargar().catch(() => {}); loadLog().catch(() => {}); } }, 300000);
+setInterval(() => { if(!window.__sinAutoGuardado && accessToken && !document.hidden){ mcRefrescarBadge(); mcRefrescarLotesCalidad().catch(() => {}); lbmCargar().catch(() => {}); loadLog().catch(() => {}); } }, 300000);
 
 // ─── ACCIONES RÁPIDAS ────────────────────────────────────────────────────────
 
