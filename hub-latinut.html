@@ -14224,6 +14224,7 @@ async function sendDraft(){
 // Qué cambió en cada actualización, en palabras de todos los días. REGLA: cada vez que se publica el hub (o cambia algo que n8n hace solo)
 // se suma una línea ARRIBA, con el n siguiente. Solo lo que ya está publicado. El detalle técnico de n8n sigue en N8N_CAMBIOS.
 const NOVEDADES = [
+  { n:44, fecha:'22/12/2026', area:'Automático', txt:'La IA que sugiere de qué carga es cada documento dudoso ya no tiene tope de gasto por mes.' },
   { n:43, fecha:'22/12/2026', area:'Automático', txt:'Dimipro: los escaneos y los Word que llegan por mail tampoco van solos si no se pudieron leer. Quedan en Para hacer hoy para mandarlos a mano.' },
   { n:42, fecha:'22/12/2026', area:'Hub', txt:'Panel nuevo: Novedades del hub, con lo que cambia en cada actualización.' },
   { n:41, fecha:'22/12/2026', area:'Automático', txt:'Dimipro: lo que se sube a las carpetas de Italia por cualquier camino se le copia solo, cada 10 minutos. La FC de Argen a AXT no va nunca, y lo que no se puede leer por dentro queda en Para hacer hoy.' },
@@ -20259,6 +20260,7 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
+  { fecha:'22/12/2026', versiones:['docs-2026-12-21g'], cambio:'Documentos: el revisor de casos dudosos con IA ya no tiene tope de gasto por mes (eran US$ 3). Sigue revisando cada documento una sola vez y hasta 5 por vuelta.', control:'Panel Automatización, Revisor de casos dudosos con IA: muestra lo gastado en el mes, sin tope.' },
   { fecha:'22/12/2026', versiones:['docs-2026-12-21f','dimipro-2026-12-22b'], cambio:'Dimipro, freno también para lo que llega por mail: el workflow de Documentos ya no copia lo que no pudo leer entero (escaneos, Word o PDF largos). Lo toma el workflow de Dimipro, que abre el archivo completo: si está bien lo manda en su próxima vuelta y, si no se puede leer, no va solo. Un BL escaneado que la IA ya leyó sigue yendo.', control:'Un certificado de origen escaneado que llega por mail aparece en Para hacer hoy, "Llegó y Dimipro no lo tiene", con el motivo.' },
   { fecha:'22/12/2026', versiones:['dimipro-2026-12-22'], cambio:'Dimipro: workflow nuevo, cada 10 minutos. Lo que aparece en la carpeta de una carga a Italia por cualquier camino (subido a mano, guardado antes) se copia solo a la carpeta compartida; antes solo se copiaba lo que entraba por mail. La FC de Argen a AXT NUNCA: se frena por el tipo, por el nombre, si otra anotación del mismo archivo dice que es factura del proveedor, por lo que dice adentro del PDF, y otra vez en el Apps Script. Solo lo llegado desde el 22/12.', control:'Subí un packing a la carpeta de una carga a Italia: en menos de media hora el menú de documentos lo cuenta en Dimipro. Un escaneo sin texto queda en Para hacer hoy para mandarlo a mano.' },
   { fecha:'21/12/2026', versiones:['docs-2026-12-21e'], cambio:'Dimipro: cada documento nuevo de una carga de AXT a Italia (todos los clientes de Italia) se copia solo a la carpeta compartida con Dimipro (misma ruta cliente / contrato / lote). Solo pasan BL, FC de AXT, packing, origen, fito, análisis, Non GMO, seguro, shipping y aviso de salida: la FC de Argen a AXT NUNCA (se frena por el tipo, por el nombre, por el texto y otra vez en el Apps Script). Lo que no se copió solo aparece en Para hacer hoy → Dimipro: compartir.', control:'Al llegar un BL o un CO de una carga de Pata (o Forlivese, Nutitaly, Dimipro, Arsal): en Documentos de la carga dice "Dimipro ✓" y el archivo está en la carpeta de Dimipro. Ninguna FAC… / CompTipo… en esa carpeta, nunca.' },
@@ -20659,8 +20661,8 @@ function n8nPanelHtml(ahora){
   // Revisor de casos dudosos con IA: propone la carga de lo que quedó sin atar (el hub lo muestra en Documentos con "Usar la sugerencia")
   const rvE = n8nLectorIA(_n8n.estado, 'revisor');
   h += '<div class="n8-box" style="margin-top:10px;"><h4>Revisor de casos dudosos con IA (Claude Sonnet 5.5)</h4>'
-    + (rvE ? '<div class="n8-big"' + (rvE.usd >= rvE.topeUsd ? ' style="color:var(--danger)"' : '') + '>US$ ' + rvE.usd.toFixed(2).replace('.', ',') + ' <small>de US$ ' + rvE.topeUsd + ' este mes · ' + rvE.lecturas + ' caso' + (rvE.lecturas === 1 ? '' : 's') + '</small></div>'
-      + '<div class="n8-leg">' + (rvE.usd >= rvE.topeUsd ? 'Tope alcanzado: hasta el mes que viene no propone cargas.' : 'Propone de qué carga es lo que quedó sin atar; lo ves en Documentos con «Usar la sugerencia». No escribe nada solo.') + '</div>'
+    + (rvE ? '<div class="n8-big">US$ ' + rvE.usd.toFixed(2).replace('.', ',') + ' <small>este mes, sin tope · ' + rvE.lecturas + ' caso' + (rvE.lecturas === 1 ? '' : 's') + '</small></div>'
+      + '<div class="n8-leg">' + 'Propone de qué carga es lo que quedó sin atar; lo ves en Documentos con «Usar la sugerencia». No escribe nada solo.' + '</div>'
       : '<div class="n8-leg">Todavía no revisó ningún caso este mes.</div>') + '</div>';
   // Etapa 1 · cliente no reconocido: aviso por mail (los nombres que no atan las reglas se le preguntan a la IA, solo entre los clientes cargados)
   const clE = n8nClientesIA(_n8n.estado), paraCl = (typeof contacts !== 'undefined' ? contacts : []).filter(c => c.avisoN8n && c.email).map(c => c.email);
