@@ -1713,6 +1713,10 @@ body.mc-hay:not(.sin-google) .mobile-toggle::after{content:'';position:absolute;
 .auto-nota{color:var(--text3);font-size:12px;margin-top:6px;}
 .auto-panel.hidden,.auto-badge.hidden{display:none;}
 @media (max-width:700px){.auto-panel{top:64px;right:12px;left:12px;width:auto;}}
+.nov-busca{width:100%;margin-top:9px;border:1px solid var(--border);border-radius:8px;padding:7px 10px;font:inherit;font-size:13px;color:var(--text);background:var(--bg2);}
+.nov-it{padding:9px 14px 10px;border-top:1px solid var(--bg3);font-size:13px;line-height:1.45;color:var(--text);}
+.nov-it.nuevo{background:var(--accent-light);} .nov-it .auto-v{margin-right:6px;}
+.nov-n{font-size:11.5px;font-weight:700;color:var(--accent);margin-left:6px;}
 .lbm-caja{background:var(--bg2);border:1px solid var(--border);border-left:3px solid var(--ok);border-radius:var(--radius-lg);margin:0 0 16px;}
 .lbm-tit{font-weight:700;font-size:14px;padding:10px 14px;border-bottom:1px solid var(--bg3);} .lbm-tit span{color:var(--text3);font-weight:400;font-size:12.5px;margin-left:6px;}
 .lbm-it{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:9px 14px;border-bottom:1px solid var(--bg3);} .lbm-it:last-child{border-bottom:none;}
@@ -1888,6 +1892,10 @@ body.mc-hay:not(.sin-google) .mobile-toggle::after{content:'';position:absolute;
       <div class="nav-item" onclick="showView('log')">
         <span class="icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01"/></svg></span> Log de acciones
       </div>
+      <div class="nav-item" id="nav-novedades" onclick="novAbrir()">
+        <span class="icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg></span> Novedades del hub
+        <span class="nav-badge tm" id="badge-novedades" style="display:none"></span>
+      </div>
     </div>
     <div class="nav-section">
       <div class="nav-label">Sistema</div>
@@ -1938,6 +1946,7 @@ body.mc-hay:not(.sin-google) .mobile-toggle::after{content:'';position:absolute;
     </div>
   </div>
   <div class="auto-panel hidden" id="auto-panel" role="dialog" aria-label="Lo que hizo n8n solo"></div>
+  <div class="auto-panel hidden" id="nov-panel" role="dialog" aria-label="Novedades del hub"></div>
   <div class="content" id="content">
     <div class="spinner"><div class="spin"></div> Cargando datos...</div>
   </div>
@@ -6487,7 +6496,7 @@ function showView(view){
   if(window.innerWidth<=768)closeSidebar();
 }
 function renderView(v){
-  try{ autoBadge(); }catch(e){}
+  try{ autoBadge(); novBadge(); }catch(e){}
   ({hoy:renderHoy,alertas:renderAlertas,cargas:renderCargas,nueva_carga:renderNuevaCarga,mails:renderBandeja,cobranza:renderCobranza,cashflow:renderCashFlow,liberaciones:renderLiberaciones,documentos:renderDocumentos,pagares:renderPagares,contratos:renderContratos,tarifario:renderTarifario,contactos:renderContactos,automatizacion:renderAutomatizacion,log:renderLog,config:renderConfig}[v]||renderAlertas)();
   mostrarAvisoColumnas();
 }
@@ -14209,6 +14218,107 @@ async function sendDraft(){
   closeModal();
   await loadLog();
   setTimeout(()=>renderView(currentView), 500);
+}
+
+// ─── NOVEDADES DEL HUB ───────────────────────────────────────────────────────
+// Qué cambió en cada actualización, en palabras de todos los días. REGLA: cada vez que se publica el hub (o cambia algo que n8n hace solo)
+// se suma una línea ARRIBA, con el n siguiente. Solo lo que ya está publicado. El detalle técnico de n8n sigue en N8N_CAMBIOS.
+const NOVEDADES = [
+  { n:42, fecha:'22/12/2026', area:'Hub', txt:'Panel nuevo: Novedades del hub, con lo que cambia en cada actualización.' },
+  { n:41, fecha:'22/12/2026', area:'Automático', txt:'Dimipro: lo que se sube a las carpetas de Italia por cualquier camino se le copia solo, cada 10 minutos. La FC de Argen a AXT no va nunca, y lo que no se puede leer por dentro queda en Para hacer hoy.' },
+  { n:40, fecha:'22/12/2026', area:'Automatización', txt:'Tarjeta de Dimipro en el panel Automatización, para ver si está corriendo y cuánto mandó.' },
+  { n:39, fecha:'22/12/2026', area:'Dimipro', txt:'El menú de documentos dice qué tiene Dimipro, qué falta mandarle y por qué. Aviso al crear la carpeta o compartir algo nuevo. La opción aparece en todas las cargas a Italia.' },
+  { n:38, fecha:'22/12/2026', area:'Documentos', txt:'Las pólizas se reconocen como seguro, aunque la carga no diga CIF.' },
+  { n:37, fecha:'22/12/2026', area:'Hub', txt:'El aviso del Apps Script deja copiar y abrir la dirección.' },
+  { n:36, fecha:'22/12/2026', area:'Documentos', txt:'Draft o final también por el nombre del archivo, cuando no estaba anotado.' },
+  { n:35, fecha:'21/12/2026', area:'Dimipro', txt:'Compartir con Dimipro desde los documentos de la carga: casillas para elegir qué mandar, con la FC de Argen bloqueada.' },
+  { n:34, fecha:'21/12/2026', area:'Cobranza', txt:'Para hacer hoy pregunta si marca cobrado cuando llega el mail del cobro. Nada se marca solo.' },
+  { n:33, fecha:'21/12/2026', area:'Cobranza', txt:'Reclamo de cobro escalonado, con la FC adjunta.' },
+  { n:32, fecha:'21/12/2026', area:'Documentos', txt:'Draft o final aprendido de documentos reales.' },
+  { n:31, fecha:'21/12/2026', area:'Mails de carga', txt:'El botón se pinta cuando Calidad mandó los lotes.' },
+  { n:30, fecha:'21/12/2026', area:'Buzaram', txt:'En la Solicitud FC, la harina se pide como Peanut oil cake.' },
+  { n:29, fecha:'17/12/2026', area:'Aviso al cliente', txt:'En AXT lleva los documentos adjuntos. IDI y PIDCO a EE.UU.: set unido en un PDF y la FC de servicios aparte. Nunca la FC del proveedor.' },
+  { n:28, fecha:'17/12/2026', area:'Automatización', txt:'La campanita se cierra, y avisa si n8n lleva más de 30 minutos sin leer documentos.' },
+  { n:27, fecha:'17/12/2026', area:'Pasta de maní', txt:'El lote manda si lleva vitaminas (V con, B sin), y se puede marcar en duda.' },
+  { n:26, fecha:'17/12/2026', area:'Tabla', txt:'Cambiar el cliente desde la celda obliga a elegir un contrato de ese cliente.' },
+  { n:25, fecha:'16/12/2026', area:'Tabla', txt:'El buscador se borra al cambiar de negocio.' },
+  { n:24, fecha:'16/12/2026', area:'Tabla', txt:'Una celda juntada con dos valores, confirmada sin cambios, ya no se escribe en todas las filas.' },
+  { n:23, fecha:'15/12/2026', area:'Automático', txt:'n8n marca solo el TELEX: respuestas a la Solicitud liberación y BL Original de los contratos CAD BANK.' },
+  { n:22, fecha:'15/12/2026', area:'Automatización', txt:'Campanita con lo que hizo n8n solo, con Deshacer y Cambiar.' },
+  { n:21, fecha:'15/12/2026', area:'Liberaciones', txt:'Columna Cliente en el cuadro de la Solicitud liberación.' },
+  { n:20, fecha:'14/12/2026', area:'Para hacer hoy', txt:'Pantalla de inicio nueva que junta lo pendiente.' },
+  { n:19, fecha:'14/12/2026', area:'Alertas', txt:'FC para pedir: embarques con la FC del proveedor y el BL ya en Documentos.' },
+  { n:18, fecha:'14/12/2026', area:'Mails de carga', txt:'Una solicitud de Argen con varias planillas arma una carga por planilla.' },
+  { n:17, fecha:'11/12/2026', area:'Solicitud FC', txt:'Sale con adjuntos: AXT lleva la FC del proveedor y el BL; Buzaram, solo la FC del proveedor.' },
+  { n:16, fecha:'11/12/2026', area:'Automático', txt:'Las FC del proveedor se anotan solas en Cargas, en AXT y en Buzaram.' },
+  { n:15, fecha:'11/12/2026', area:'Mails de carga', txt:'El botón del menú brilla cuando hay cargas detectadas. Toma también las solicitudes de Argen que llegan desde Nutrin.' },
+  { n:14, fecha:'11/12/2026', area:'Tabla', txt:'El hub no escribe en columnas que salen de una fórmula general de la planilla, y avisa.' },
+  { n:13, fecha:'04/12/2026', area:'Tabla', txt:'Al cambiar una ETA las filas no saltan de lugar. Se acomodan con Reordenar, con Sincronizar o al volver a Cargas.' },
+  { n:12, fecha:'04/12/2026', area:'Tarifario', txt:'Las tarifas sin naviera valen para las cargas de su forwarder.' },
+  { n:11, fecha:'04/12/2026', area:'Mails de carga', txt:'Verificación con Calidad: cargas partidas juntas, y Dejar así se recuerda.' },
+  { n:10, fecha:'03/12/2026', area:'Tarifario', txt:'Carga las tarifas del mail de Transcargo y avisa cuando llega uno nuevo.' },
+  { n:9, fecha:'03/12/2026', area:'Tarifario', txt:'Filtro por forwarder y botón Copiar.' },
+  { n:8, fecha:'30/11/2026', area:'Pago al forwarder', txt:'La regla de la fecha de pago sale de CONTACTOS, una columna por negocio.' },
+  { n:7, fecha:'30/11/2026', area:'Mails de carga', txt:'Encuentra las instrucciones de Nutrin dentro del hilo del booking.' },
+  { n:6, fecha:'30/11/2026', area:'Automático', txt:'n8n lee también los mails del despachante PCS.' },
+  { n:5, fecha:'30/11/2026', area:'Contratos', txt:'Pasar a NOP o cambiar de contrato ya no frena por las columnas con fórmula.' },
+  { n:4, fecha:'27/11/2026', area:'Cargas partidas', txt:'Una sola fila por contenedor partido entre negocios, con el reparto que se abre abajo y el flete repartido por toneladas.' },
+  { n:3, fecha:'27/11/2026', area:'Tabla', txt:'Los filtros cuentan contenedores, no filas sueltas.' },
+  { n:2, fecha:'26/11/2026', area:'Documentos', txt:'Documentos por cliente: qué pide y qué no lleva cada uno.' },
+  { n:1, fecha:'26/11/2026', area:'Liberaciones', txt:'Se puede pedir la liberación con cargas de varios clientes.' },
+];
+const NOV_VISTO = 'hub_novedades_visto';   // hasta qué n vio este navegador
+const _nov = { abierto: false, desde: 0, q: '' };
+function novVisto(){
+  let v = 0; try{ v = parseInt(localStorage.getItem(NOV_VISTO), 10) || 0; }catch(e){}
+  if(v) return v;
+  const ult = NOVEDADES[0].fecha;            // la primera vez, solo cuenta como nuevo lo del último día
+  return Math.min(...NOVEDADES.filter(x => x.fecha === ult).map(x => x.n)) - 1;
+}
+function novBadge(){
+  const v = novVisto(), n = NOVEDADES.filter(x => x.n > v).length, b = document.getElementById('badge-novedades');
+  if(b){ b.textContent = n ? String(n) : ''; b.style.display = n ? '' : 'none'; }
+  return n;
+}
+function novListaHtml(){
+  const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), q = norm(_nov.q).trim();
+  const l = NOVEDADES.filter(x => !q || norm(x.fecha + ' ' + x.area + ' ' + x.txt).includes(q));
+  if(!l.length) return '<div class="auto-vacio">Nada con “' + escaparHtml(_nov.q.trim()) + '”.</div>';
+  let dia = '';
+  return l.map(x => {
+    const cab = x.fecha !== dia ? '<div class="auto-dia">' + escaparHtml(x.fecha) + '</div>' : ''; dia = x.fecha;
+    const nuevo = x.n > _nov.desde;
+    return cab + '<div class="nov-it' + (nuevo ? ' nuevo' : '') + '"><span class="auto-v">' + escaparHtml(x.area) + '</span>' + escaparHtml(x.txt) + (nuevo ? '<span class="nov-n">Nuevo</span>' : '') + '</div>';
+  }).join('');
+}
+function novBuscar(q){ _nov.q = q; const l = document.getElementById('nov-lista'); if(l) l.innerHTML = novListaHtml(); }
+function novAbrir(){
+  if(_nov.abierto){ novCerrar(); return; }
+  _nov.abierto = true; _nov.q = ''; _nov.desde = novVisto();
+  const p = document.getElementById('nov-panel');
+  p.innerHTML = '<div class="auto-ph"><div class="auto-pt"><div><div class="auto-t">Novedades del hub</div><div class="auto-s">Última actualización: ' + escaparHtml(NOVEDADES[0].fecha) + '</div></div>'
+    + '<button class="auto-x" onclick="novCerrar()" aria-label="Cerrar">×</button></div>'
+    + '<input class="nov-busca" type="search" placeholder="Buscar: Dimipro, tarifario, 17/12…" aria-label="Buscar en las novedades" oninput="novBuscar(this.value)"></div>'
+    + '<div id="nov-lista">' + novListaHtml() + '</div>';
+  p.classList.remove('hidden'); p.scrollTop = 0;
+  try{ localStorage.setItem(NOV_VISTO, String(NOVEDADES[0].n)); }catch(e){}
+  novBadge();
+  if(window.innerWidth <= 768) closeSidebar();
+  setTimeout(() => { document.addEventListener('mousedown', _novFuera, true); document.addEventListener('keydown', _novEsc, true); }, 0);
+}
+function novCerrar(){
+  _nov.abierto = false;
+  const p = document.getElementById('nov-panel'); if(p) p.classList.add('hidden');
+  document.removeEventListener('mousedown', _novFuera, true);
+  document.removeEventListener('keydown', _novEsc, true);
+}
+function _novFuera(ev){
+  const p = document.getElementById('nov-panel'), b = document.getElementById('nav-novedades');
+  if((p && p.contains(ev.target)) || (b && b.contains(ev.target))) return;
+  novCerrar();
+}
+function _novEsc(ev){
+  if(ev.key === 'Escape'){ ev.preventDefault(); ev.stopPropagation(); novCerrar(); const b = document.getElementById('nav-novedades'); if(b && b.focus) b.focus(); }
 }
 
 // ─── SIDEBAR ─────────────────────────────────────────────────────────────────
