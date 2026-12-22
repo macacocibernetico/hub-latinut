@@ -14317,12 +14317,15 @@ function docTextoDeNegocio(n){ return n === 'buzaram' ? 'Buzaram' : 'AXT'; }
 function docDeFila(f, rn){
   let extra = {};
   try { extra = f[16] ? JSON.parse(f[16]) : {}; } catch(e){ extra = {}; }
+  // Draft o final: lo que anotó n8n; si no anotó nada (documentos de antes, o anotados sin leerlos), lo que dice el nombre del archivo
+  // (mismas reglas que n8n: "...-SOL.pdf" es la solicitud del fito = draft). Las facturas no se marcan.
+  const vNom = extra.version === 'draft' || extra.version === 'final' || /^(fc_|proforma|nota_credito)/.test(String(f[6] || '')) ? null : versionDoc(f[6], f[8]);
   return { clave: f[0] || '', fechaMail: f[1] || '', procesado: f[2] || '', negocio: docNegocioDeTexto(f[3]),
     filas: String(f[4] || '').split(/[^0-9]+/).map(Number).filter(n => n > 0),
     lotes: f[5] || '', tipo: f[6] || '', numero: f[7] || '', nombre: f[8] || '', remitente: f[9] || '', asunto: f[10] || '',
     estado: String(f[11] || '').trim().toLowerCase(), detalle: f[12] || '', via: f[13] || '', anotado: f[14] || '', drive: f[15] || '',
     servicios: !!extra.servicios, controles: Array.isArray(extra.controles) ? extra.controles : [],
-    version: extra.version === 'draft' || extra.version === 'final' ? extra.version : '', versionPor: String(extra.versionPor || ''),
+    version: extra.version === 'draft' || extra.version === 'final' ? extra.version : (vNom && vNom.v) || '', versionPor: String(extra.versionPor || (vNom && vNom.por) || ''),
     // Propuesta del revisor con IA para lo que quedó sin carga: { negocio, filas, confianza, razon } o { ninguna, razon }
     propuesta: extra.propuesta && typeof extra.propuesta === 'object' ? extra.propuesta : null,
     dimipro: extra.dimipro && typeof extra.dimipro === 'object' ? extra.dimipro : null, _extra: extra, _rn: rn };
@@ -14634,7 +14637,7 @@ function dimiproDeChip(ds, d, row){
   if(!dimiproEsCarga(row)) return null;
   if(dimiproPareceFcProveedor(d)) return { no_va: true };
   const ok = (ds || []).filter(dimiproLoTiene), fin = ok.find(x => x.version === 'final');
-  if(fin || (ok.length && d.version !== 'final')) return { ok: true, f: (fin || ok[0]).dimipro.f || '', draft: !fin && ok.every(x => x.version === 'draft') && d.version === 'final' };
+  if(fin || (ok.length && d.version !== 'final')) return { ok: true, f: (fin || ok[0]).dimipro.f || '', v: (fin || ok[0]).version || '', draft: !fin && ok.every(x => x.version === 'draft') && d.version === 'final' };
   if(ok.length) return { ok: true, draft: true, f: ok[0].dimipro.f || '' };
   if(d.dimipro && d.dimipro.no) return { no: d.dimipro.no, clave: d.clave };
   return null;   // anterior a la carpeta compartida (solo de ahora en más): no se dice nada
@@ -14643,7 +14646,7 @@ function dimiproMarca(m){
   const f = m.f ? ' (' + String(m.f).slice(8, 10) + '/' + String(m.f).slice(5, 7) + ')' : '';
   if(m.no_va) return ' <small class="dc-dimi" title="No va a Dimipro: la FC del proveedor nunca se comparte">· no va a Dimipro</small>';
   if(m.ok && m.draft) return ' <small class="dc-dimi dc-dimi-no" title="Dimipro tiene solo el draft' + f + '. Llegó el final y no se le copió">· Dimipro: draft</small>';
-  if(m.ok) return ' <small class="dc-dimi dc-dimi-ok" title="Dimipro lo tiene en su carpeta' + f + '">· Dimipro ✓</small>';
+  if(m.ok) return ' <small class="dc-dimi dc-dimi-ok" title="Dimipro lo tiene en su carpeta' + (m.v ? ' (el ' + m.v + ')' : '') + f + '">· Dimipro ✓' + (m.v ? ' ' + m.v : '') + '</small>';
   if(m.no) return ' <small class="dc-dimi dc-dimi-no" title="' + escaparHtml('Dimipro no lo tiene: ' + m.no) + '">· Dimipro no lo tiene</small>';
   return '';
 }
