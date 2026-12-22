@@ -604,6 +604,7 @@ body.t-redim{cursor:col-resize;user-select:none;}
 .docs-menu .dm-acc button{display:block;width:100%;text-align:left;background:none;border:0;padding:7px 12px;font:inherit;color:var(--text);cursor:pointer;}
 .docs-menu .dm-acc button:hover,.docs-menu .dm-acc button:focus-visible{background:var(--bg3);outline:none;}
 .docs-menu .dm-carp{border-top:1px solid var(--border);padding:8px 12px 10px;background:var(--bg3);border-radius:0 0 12px 12px;}
+.docs-menu .dm-dimi{border-top:1px solid var(--border);padding:8px 12px 10px;}.docs-menu .dm-dimi .dm-tit{padding:0 0 4px;}.docs-menu .dm-dimi-it{font-size:12px;line-height:1.45;margin-bottom:4px;overflow-wrap:anywhere;}.docs-menu .dm-dimi-it span{color:var(--text3);}.docs-menu .dm-dimi .dm-carp-b{margin:4px 0;}
 .docs-menu .dm-carp-t{display:flex;align-items:center;gap:6px;font-weight:600;color:var(--text);}
 .docs-menu .dm-link{margin-left:auto;background:none;border:0;padding:0;font:inherit;font-size:12px;color:var(--accent);cursor:pointer;}
 .docs-menu .dm-carp .dm-sub{margin:4px 0 8px;line-height:1.5;}
@@ -14355,6 +14356,7 @@ async function cargarDocumentos(){
   _docs = (j.values || []).map((f, i) => docDeFila(f, i + 2)).filter(d => d.clave);
   if(!_carp.listo && !_carp.cargando){ _carp.cargando = true; try{ await carpCargarRegistro(); }catch(e){} _carp.cargando = false; }
   if(!_docsCli.listo){ try{ await cargarDocsClientes(); }catch(e){} }
+  try{ dimiproAvisarNuevos(); }catch(e){ console.warn('Aviso Dimipro:', e); }
 }
 
 // ── Qué documentos forman el set de una carga ──
@@ -14704,6 +14706,28 @@ function dimiproCompartibles(row){
     .forEach(d => { const k = clave(d); if(!mejor[k] || rank(d) > rank(mejor[k])) mejor[k] = d; });
   return Object.values(mejor);
 }
+// Bloque "Dimipro" del menú de documentos (22/12/2026): cuántos documentos tiene, cuáles faltan mandarle (con el nombre del archivo y por qué)
+// y el botón. Está siempre en las cargas de AXT a Italia; antes era un botón "(1)" que no decía qué faltaba, o desaparecía.
+function dimiproFaltaTxt(d, row){
+  const her = docsDeCarga(row).filter(x => x !== d && dimiproLoTiene(x) && docTipoEfectivo(x, row) === docTipoEfectivo(d, row));
+  if(her.length){
+    if(her.some(x => x.version === 'final')) return 'otro archivo, ya tiene el final';
+    if(d.version === 'final' && her.every(x => x.version === 'draft')) return 'tiene el draft';
+    return 'otro archivo, ya tiene uno';
+  }
+  return d.dimipro && d.dimipro.no ? 'no se copió solo: ' + d.dimipro.no : '';
+}
+function dimiproBloque(row, idx){
+  if(!dimiproEsCarga(row)) return '';
+  const falta = dimiproCompartibles(row), n = new Set(docsDeCarga(row).filter(dimiproLoTiene).map(d => docTipoEfectivo(d, row))).size;
+  const tit = falta.length ? (n ? 'tiene ' + n : 'todavía no tiene nada') + ' · falta mandarle ' + falta.length : n ? 'tiene todo lo que tenemos ✓' : 'todavía no tiene nada';
+  const lineas = falta.map(d => { const k = docTipoEfectivo(d, row), nota = dimiproFaltaTxt(d, row);
+    return '<div class="dm-dimi-it"><b>Falta: ' + escaparHtml(DOC_TIPOS[k] || k) + (d.version ? ' ' + d.version : '') + '</b> – ' + escaparHtml(d.nombre || 'PDF') + (nota ? ' <span>(' + escaparHtml(nota) + ')</span>' : '') + '</div>'; }).join('');
+  const boton = falta.length ? 'Mandarle lo que falta (' + falta.length + ')' : n ? 'Buscar más en la carpeta' : 'Leer la carpeta y mandarle';
+  return '<div class="dm-dimi"><div class="dm-tit">Dimipro · ' + tit + '</div>' + lineas
+    + '<button class="dm-carp-b" role="menuitem" onclick="cerrarMenuDocs();dimiproCompartirCarga(' + idx + ')">' + boton + '</button>'
+    + '<div class="dm-sub">La FC de Argen no se le manda nunca</div></div>';
+}
 async function dimiproCompartir(clave){
   const d = _docs.find(x => x.clave === clave);
   if(!d) return;
@@ -14711,8 +14735,16 @@ async function dimiproCompartir(clave){
 }
 async function dimiproCompartirCarga(idx){
   const row = filaPorIdx(idx);
-  const ds = dimiproCompartibles(row);
-  if(!ds.length){ showToast('Dimipro ya tiene todo lo de esta carga (o no hay PDFs en Drive para compartir).', 'ok'); return; }
+  let ds = dimiproCompartibles(row);
+  // Sin nada listo (carpeta nunca leída, o ya se compartió todo): primero se lee la carpeta de Drive y se ofrece lo que aparezca
+  if(!ds.length && dimiproEsCarga(row)){
+    _carp.res = null;
+    await carpLeer(idx);
+    if(!_carp.res) return;   // no se pudo leer: el cartel de la carpeta ya dice por qué
+    ds = dimiproCompartibles(row);
+    if(ds.length) document.getElementById('cf-detail-overlay').classList.add('hidden');
+  }
+  if(!ds.length){ showToast(docsDeCarga(row).some(dimiproLoTiene) ? 'Dimipro ya tiene todo lo de esta carga.' : 'En la carpeta de esta carga no hay documentos para compartir con Dimipro.', 'info', 7000); return; }
   // La FC de Argen de la carga se muestra en la lista, sin tildar y sin poder tildarla, para que se vea que queda afuera.
   const noVan = dimiproEsCarga(row) ? docsDeCarga(row).filter(d => d.tipo === 'fc_proveedor' || dimiproPareceFcProveedor(d)) : [];
   return dimiproCompartirDocs(ds, noVan);
@@ -14722,6 +14754,28 @@ async function dimiproCompartirCarga(idx){
 // Las casillas de la confirmación: todo tildado de entrada; lo que destildás no se manda.
 let _dimiSel = null;
 function dimiproMarcar(i, si){ if(_dimiSel && i in _dimiSel) _dimiSel[i] = !!si; }
+// Texto del aviso: si se creó la carpeta, qué se copió y adónde.
+function dimiproAvisoTxt(nombres, creadas, rutas){
+  if(!nombres.length) return '';
+  const c = [...(creadas || [])], r = [...(rutas || [])].filter(x => c.indexOf(x) < 0);
+  return (c.length ? '📁 Carpeta creada para Dimipro: ' + c.join(' · ') + '\n' : '')
+    + '✓ Dimipro recibió ' + nombres.length + ' documento' + (nombres.length === 1 ? '' : 's') + ': ' + nombres.slice(0, 4).join(', ') + (nombres.length > 4 ? ' y ' + (nombres.length - 4) + ' más' : '')
+    + (r.length ? '\n' + r.join(' · ') : '');
+}
+// Lo que copió n8n solo (o compartió otra persona) desde la última vez que se miró en esta compu: se avisa una vez. Solo AXT.
+// La primera vez se toma nota de lo que ya hay, sin avisar.
+const DIMI_VISTO_KEY = 'latinut_dimipro_visto';
+const dimiproTienen = () => _docs.filter(d => d.negocio === 'axt' && d.dimipro && d.dimipro.u);
+function dimiproVistoGuardar(){ try{ localStorage.setItem(DIMI_VISTO_KEY, JSON.stringify(dimiproTienen().map(d => d.clave))); }catch(e){} }
+function dimiproAvisarNuevos(){
+  if(negocioActivo !== 'axt' || !_docsListo) return;
+  let visto = null; try{ visto = JSON.parse(localStorage.getItem(DIMI_VISTO_KEY) || 'null'); }catch(e){}
+  if(Array.isArray(visto)){
+    const s = new Set(visto), nuevos = dimiproTienen().filter(d => !s.has(d.clave) && !d.dimipro.ya);
+    if(nuevos.length) showToast(dimiproAvisoTxt(nuevos.map(d => (d.nombre || DOC_TIPOS[d.tipo] || d.tipo) + (d.lotes ? ' (' + d.lotes + ')' : '')), [], []), 'ok', 9000);
+  }
+  dimiproVistoGuardar();
+}
 async function dimiproCompartirDocs(docs, noVan){
   const malos = docs.filter(d => dimiproPareceFcProveedor(d));
   if(malos.length){ showToast('Esto parece la FC del proveedor: no se comparte con Dimipro, nunca.', 'err'); docs = docs.filter(d => !dimiproPareceFcProveedor(d)); }
@@ -14744,9 +14798,10 @@ async function dimiproCompartirDocs(docs, noVan){
   conFila = conFila.filter((x, i) => sel[i]);
   if(!conFila.length){ showToast('No quedó nada tildado: no se copió nada.', 'info'); return; }
   const p2 = n => String(n).padStart(2, '0');
-  let bien = 0, ya = 0; const fallas = [];
+  let bien = 0, ya = 0, nro = 0; const fallas = [], copiados = [], creadas = new Set(), rutas = new Set();
   for(const x of conFila){
     const d = x.d, row = x.row, cli = String(row[COL.CUSTOMER] || '').trim();
+    showToast('Copiando a la carpeta de Dimipro… ' + (++nro) + ' de ' + conFila.length + '\n' + (d.nombre || d.tipo), 'info', 120000);
     let lote = String(row[COL.LOTS] || '').trim(); if(/a\s*definir/i.test(lote)) lote = '';
     const r = await callAppScriptRaw('compartirDimipro', { fileId: dimiproFileId(d), tipo: d.tipo, version: d.version || '', cliente: cli, puerto: String(row[COL.PORT] || ''), contrato: String(row[COL.CONTRACT_CLIENTE] || ''), lote }, { silencioso: true });
     if(!r || !r.ok || !(r.copiado || r.ya) || !r.url){ fallas.push((d.nombre || d.tipo) + ': ' + ((r && (r.motivo || r.error)) || (r && r.ok ? 'el Apps Script no tiene la acción de Dimipro (falta implementar la versión nueva)' : 'sin respuesta'))); continue; }
@@ -14754,13 +14809,15 @@ async function dimiproCompartirDocs(docs, noVan){
     const reg = { f: ahora.getFullYear() + '-' + p2(ahora.getMonth() + 1) + '-' + p2(ahora.getDate()) + ' ' + p2(ahora.getHours()) + ':' + p2(ahora.getMinutes()), u: r.url, ya: !!r.ya, ruta: r.ruta || '', mano: true };
     const extra = Object.assign({}, d._extra || {}, { dimipro: reg });
     if(await docsEscribir(d, { Q: JSON.stringify(extra) })){ d.dimipro = reg; d._extra = extra; }
-    if(r.ya) ya++; else bien++;
+    if(r.ya) ya++; else { bien++; copiados.push(d.nombre || DOC_TIPOS[d.tipo] || d.tipo); if(r.ruta) rutas.add(r.ruta); if(r.creada) creadas.add(r.creada); }
   }
+  dimiproVistoGuardar();   // lo que acabo de compartir yo no se avisa de nuevo
   _hoyCache = null;
   await appendLog({ accion: 'compartir con Dimipro', customer: [...new Set(conFila.map(x => String(x.row[COL.CUSTOMER] || '').trim()))].join(', '),
     detalle: bien + ' copiado' + (bien === 1 ? '' : 's') + (ya ? ', ' + ya + ' ya estaba' + (ya === 1 ? '' : 'n') : '') + (fallas.length ? ' · no: ' + fallas.join('; ') : '') });
-  if(fallas.length) showToast('Compartidos ' + (bien + ya) + ' de ' + conFila.length + '. No se pudo: ' + fallas.join(' · '), 'err');
-  else showToast(bien ? 'Compartido con Dimipro (' + bien + (ya ? ', ' + ya + ' ya los tenía' : '') + ')' : 'Dimipro ya los tenía', 'ok');
+  const hecho = dimiproAvisoTxt(copiados, creadas, rutas);
+  if(fallas.length) showToast((hecho ? hecho + '\n' : '') + 'Compartidos ' + (bien + ya) + ' de ' + conFila.length + '. No se pudo: ' + fallas.join(' · '), 'err', 12000);
+  else showToast(bien ? hecho + (ya ? '\n' + ya + ' ya los tenía' : '') : 'Dimipro ya los tenía: no se copió nada nuevo', bien ? 'ok' : 'info', 9000);
   if(typeof renderHoy === 'function') try { renderHoy(); } catch(e){}
 }
 
@@ -15355,15 +15412,13 @@ function menuDocsHtml(row){
     const lab = escaparHtml(DOC_TIPOS[c.k] || c.k) + (c.num ? ' <small>· ' + escaparHtml(String(c.num)) + '</small>' : '') + (c.version && (c.estado === 'ok' || c.estado === 'draft') ? ' <span class="dm-ver">' + c.version + '</span>' : '');
     const tit = c.estado === 'draft' ? escaparHtml(docVersionTxt(c)) : c.estado === 'no' ? 'Falta' : c.estado === 'mal' ? escaparHtml('No coincide con la planilla: ' + ((c.motivos || []).join(' · ') || 'sin detalle')) : c.estado === 'planilla' ? 'Está en la planilla (el PDF no pasó por n8n)' : escaparHtml('Llegó. ' + docVersionTxt(c));
     const por = c.estado === 'mal' && c.clave ? '<button class="dm-por" role="menuitem" onclick="cerrarMenuDocs();docsVerPorQue(_docsRefs[' + docsRefClave(c.clave) + '])">Ver por qué</button>' : '';
-    return '<div class="dm-doc ' + c.estado + '" title="' + tit + '"><span class="i">' + icono[c.estado] + '</span>' + (c.link ? '<a href="' + escaparHtml(c.link) + '" target="_blank" rel="noopener">' + lab + '</a>' : '<span>' + lab + '</span>') + (c.dimi ? dimiproMarca(c.dimi) : '') + por + '</div>';
+    return '<div class="dm-doc ' + c.estado + '" title="' + tit + '"><span class="i">' + icono[c.estado] + '</span>' + (c.link ? '<a href="' + escaparHtml(c.link) + '" target="_blank" rel="noopener">' + lab + '</a>' : '<span>' + lab + '</span>') + por + '</div>';
   }).join('');
   const exp = String(row[COL.EXPORTER] || '').trim(), fwd = forwarderDeFila(row);
   const b = (txt, js, prim) => '<button class="' + (prim ? 'prim' : '') + '" role="menuitem" onclick="cerrarMenuDocs();' + js + '">' + txt + '</button>';
   let acc = '';
   if(r.prov.length) acc += b('✉ Reclamar a ' + escaparHtml(exp || 'el proveedor') + ' (' + r.prov.length + ' faltante' + (r.prov.length > 1 ? 's' : '') + ')', 'docsReclamar(' + idx + ',\'proveedor\')', true);
   if(r.bl) acc += b('✉ Pedir el BL a ' + escaparHtml(fwd || 'el forwarder'), 'docsReclamar(' + idx + ',\'bl\')', true);
-  const dimiN = dimiproCompartibles(row).length;
-  if(dimiN) acc += b('🇮🇹 Compartir con Dimipro (' + dimiN + ')', 'dimiproCompartirCarga(' + idx + ')', true);
   if(r.fcAxt.length) acc += b('📄 Solicitud de FC a ' + (negocioActivo === 'buzaram' ? 'Buzaram' : 'AXT'), 'solicitarFC(' + idx + ')');
   const nota = !r.faltan.length ? '<div class="dm-ok">✓ Están todos los documentos</div>'
     : '';
@@ -15371,7 +15426,7 @@ function menuDocsHtml(row){
   const malos = e.chips.filter(c => c.estado === 'mal');
   const queMal = malos.length ? '<div class="dm-mal">' + malos.map(c => '<div class="dm-mal-it"><b>! ' + escaparHtml(DOC_TIPOS[c.k] || c.k) + (c.num ? ' ' + escaparHtml(String(c.num)) : '') + ' no coincide:</b>'
     + (c.motivos || []).map(t => '<div>· ' + escaparHtml(t) + '</div>').join('') + '</div>').join('') + '</div>' : '';
-  return cab + '<div class="dm-tit">Documentos · ' + e.hay + ' de ' + e.total + '</div><div class="dm-docs">' + docs + '</div>' + queMal + nota + '<div class="dm-acc">' + acc + '</div>' + carpPieMenu(row, idx);
+  return cab + '<div class="dm-tit">Documentos · tenemos ' + e.hay + ' de ' + e.total + '</div><div class="dm-docs">' + docs + '</div>' + queMal + nota + dimiproBloque(row, idx) + '<div class="dm-acc">' + acc + '</div>' + carpPieMenu(row, idx);
 }
 // ── Leer la carpeta de Drive de una carga a pedido (clic derecho en Lots / DOCUMENTOS → "Leer la carpeta ahora") ──
 // Lista lo que hay en la carpeta en este momento (también lo subido a mano), lo reconoce por el NOMBRE con las mismas reglas que el lector
@@ -20531,7 +20586,7 @@ function n8nPanelHtml(ahora){
 
 
 // Cada 5 minutos (con el hub abierto) se vuelve a contar cuantos mails de carga hay sin procesar.
-setInterval(() => { if(!window.__sinAutoGuardado && accessToken && !document.hidden){ mcRefrescarBadge(); mcRefrescarLotesCalidad().catch(() => {}); lbmCargar().catch(() => {}); loadLog().catch(() => {}); } }, 300000);
+setInterval(() => { if(!window.__sinAutoGuardado && accessToken && !document.hidden){ mcRefrescarBadge(); mcRefrescarLotesCalidad().catch(() => {}); lbmCargar().catch(() => {}); loadLog().catch(() => {}); if(negocioActivo === 'axt' && _docsListo && !_dimiSel) cargarDocumentos().catch(() => {}); } }, 300000);
 
 // ─── ACCIONES RÁPIDAS ────────────────────────────────────────────────────────
 
