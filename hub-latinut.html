@@ -3509,6 +3509,21 @@ function setCargasPage(p){ cargasPage = p; renderCargas(); }
 // Llamada cruda: devuelve el objeto completo que responde el AppScript, no un
 // booleano. Hace falta para las acciones que traen datos de vuelta (por ejemplo
 // el pagare, que devuelve la url del PDF que genero en Drive).
+// Aviso de que el AppScript no contestó, con la dirección para probarla: antes era un alert() del navegador, que no deja copiar
+// el texto (había que pasar el link a mano). Ahora es un cartel del hub con el link para abrir y un botón que lo copia.
+function avisoAppScriptConLink(titulo, texto, url){
+  const esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const u = /^https:\/\/script\.google\.com\//.test(String(url || '')) ? String(url) : '';
+  const detalle = '<div style="white-space:pre-line;margin-bottom:8px;">' + esc(texto) + '</div>'
+    + (u ? '<div style="margin-bottom:4px;">Abr\u00ed esta direcci\u00f3n en una pesta\u00f1a nueva para ver qu\u00e9 contesta (o copiala y mandala):</div>'
+      + '<a href="' + esc(u) + '" target="_blank" rel="noopener" style="word-break:break-all;font-size:12px;">' + esc(u) + '</a>' : '');
+  showConfirm(titulo, 'Si no lo pod\u00e9s resolver, mand\u00e1 la direcci\u00f3n a Agust\u00edn.', { icono: '\u26A0\uFE0F', okLabel: u ? 'Copiar la direcci\u00f3n' : 'Entendido', detalle })
+    .then(ok => {
+      if(!ok || !u) return;
+      try{ navigator.clipboard.writeText(u).then(() => showToast('\u2713 Direcci\u00f3n copiada', 'ok'), () => showToast('No pude copiarla: seleccionala con el mouse', 'err')); }
+      catch(e){ showToast('No pude copiarla: seleccionala con el mouse', 'err'); }
+    });
+}
 async function callAppScriptRaw(accion, params, opts){
   const nc = getNegocioConfig();
   const url = nc.appsScriptUrl;
@@ -3528,9 +3543,8 @@ async function callAppScriptRaw(accion, params, opts){
     texto = await r.text();
   } catch(e){
     console.error('callAppScript — no hubo respuesta:', e, full);
-    alert('No se pudo llegar al AppScript de ' + nc.label + '.\n\n'
-        + 'Suele ser la URL mal copiada en Configuraci\u00f3n, o el script sin publicar.\n\n'
-        + 'Prob\u00e1 abrir esta direcci\u00f3n en una pesta\u00f1a nueva para ver qu\u00e9 contesta:\n' + full);
+    avisoAppScriptConLink('No se pudo llegar al AppScript de ' + nc.label,
+      'Suele ser la URL mal copiada en Configuraci\u00f3n (cada compu tiene la suya), el script sin publicar, o que te pida permisos.', full);
     return { ok:false, error:'No hubo respuesta del AppScript' };
   }
 
@@ -3549,7 +3563,7 @@ async function callAppScriptRaw(accion, params, opts){
     else if(esError)   motivo = 'El AppScript respondi\u00f3 con un error de ejecuci\u00f3n. Mir\u00e1 Ejecuciones en el editor para ver cu\u00e1l.';
     else               motivo = 'El AppScript contest\u00f3 algo que no es JSON (HTTP ' + r.status + ').';
     console.error('AppScript — respuesta no JSON (' + r.status + '):', t.slice(0, 2000), full);
-    alert(motivo + '\n\nRespuesta recibida:\n' + t.slice(0, 300).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
+    avisoAppScriptConLink('El AppScript no contest\u00f3 bien', motivo + '\n\nRespuesta recibida:\n' + t.slice(0, 300).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(), full);
     return { ok:false, error:'El AppScript no devolvio JSON (HTTP ' + r.status + ')' };
   }
 
@@ -14476,6 +14490,8 @@ async function docsCliBorrar(rn){
   try{ docsPintarTabla(); }catch(e){}
   renderDocumentos();
 }
+// CIF (o CIP) lleva seguro: "CIF Livorno", "C.I.F. LA SPEZIA", "CIP". No "CFR" ni "FOB".
+const docEsCif = inco => /(^|[^A-Z])C\.?\s?I\.?\s?[FP](?![A-Z])/.test(String(inco || '').toUpperCase());
 function docsSetDeCarga(row){
   const port = String(row[COL.PORT] || '').toLowerCase(), inco = String(row[COL.INCOTERM] || '').toUpperCase();
   const axt = negocioActivo !== 'buzaram';
@@ -14488,7 +14504,7 @@ function docsSetDeCarga(row){
   set.push({ k: 'packing' }, { k: 'origen' }, { k: 'fito' });
   set.push(DOC_PUERTOS_EEUU.some(p => port.indexOf(p) >= 0) ? { k: 'isf' } : { k: 'isf', na: 'solo EE.UU.' });
   if(DOC_PUERTOS_ITALIA.some(p => port.indexOf(p) >= 0)) set.push({ k: 'jla' });
-  if(/\bCIF\b/.test(inco)) set.push({ k: 'seguro' });
+  if(docEsCif(inco)) set.push({ k: 'seguro' });
   // Lo que pide (o no lleva) cada cliente: pestaña DOCS_CLIENTES (ej. Nutitaly pide el NON GMO)
   docsCliDeCarga(row).forEach(r => {
     const i = set.findIndex(x => x.k === r.k);
@@ -14548,6 +14564,9 @@ function docsMotivosNoCoincide(d){
 }
 function docsEstadoCarga(row){
   const docs = docsDeCarga(row), set = docsSetDeCarga(row);
+  // Si llegó un seguro (por mail o en la carpeta) se muestra aunque la columna INCOTERM no diga CIF: antes quedaba escondido (22/12/2026)
+  const lect0 = carpLecturaDe(row);
+  if(!set.some(s => s.k === 'seguro') && (docs.some(d => d.tipo === 'seguro') || (lect0 && (lect0.docs || []).some(x => x.k === 'seguro')))) set.push({ k: 'seguro' });
   const enPlanilla = { bl: COL.BL, fc_proveedor: COL.INVOICE_PROVEEDOR, fc_axt: COL.INVOICE_CLIENTE, fc_axt_serv: COL.INVOICE_FC_SERV, fc_buzaram: COL.INVOICE_CLIENTE, fc_buzaram_serv: COL.INVOICE_FC_SERV };
   const valor = c => (c !== undefined && c !== null && c >= 0) ? String(row[c] || '').trim() : '';
   const lectura = carpLecturaDe(row);
@@ -15391,10 +15410,10 @@ function carpTipoPorNombre(nombre, negocio){
   if(/\bISF\b/.test(n)) return 'isf';
   if(/NON[\s_-]*G\.?M\.?O|NON[\s_-]*OGM|\bNO[\s_-]*OGM\b|GMO[\s_-]*FREE|LIBRE[\s_-]*DE[\s_-]*OGM/.test(n)) return 'non_gmo';
   const ex = docsCliExtraPorNombre(nombre, negocio); if(ex) return ex;   // documentos nuevos de "Documentos por cliente" ("Kosher cert.pdf" -> x_kosher)
+  if(/INSURANCE|SEGURO|COBERTURA|P[OÓ]LIZA/.test(n)) return 'seguro';   // 'constancia_cobertura_...pdf' de Integrity (17/12/2026); 'POLIZA A2620 150 0561-0.pdf' (22/12/2026). Antes que fito y origen: 'Seguro CO ...' no es un origen
   if(/FITO|PHYTO/.test(n)) return 'fito';
   if(/ORIGEN|ORIGIN|\bC\.?O\.?\b/.test(n)) return 'origen';
   if(/JLA|PROTOCOLO|ANALISIS|ANÁLISIS/.test(n)) return 'jla';
-  if(/INSURANCE|SEGURO|COBERTURA/.test(n)) return 'seguro';   // 'constancia_cobertura_...pdf' de Integrity (17/12/2026)
   if(/AVISO DE SALIDA/.test(n)) return 'aviso_salida';
   if(/SHIPPING/.test(n)) return 'shipping';
   if(/PROFORMA/.test(n)) return 'proforma';
