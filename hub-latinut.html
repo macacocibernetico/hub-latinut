@@ -3710,7 +3710,13 @@ async function fetchConToken(url, opts){
   }
   return r;
 }
-globalThis.fetch = fetchConToken;
+// Cuántos pedidos hay en curso y cuándo terminó el último: el hub no se actualiza solo en el medio de algo.
+let _redEnVuelo = 0, _redUlt = 0;
+async function fetchContado(url, opts){
+  _redEnVuelo++;
+  try{ return await fetchConToken(url, opts); } finally { _redEnVuelo--; _redUlt = Date.now(); }
+}
+globalThis.fetch = fetchContado;
 // Al volver a la pestaña tras un rato, si el token ya venció se renueva (o se avisa) enseguida.
 if(typeof document.addEventListener === 'function'){
   document.addEventListener('visibilitychange', async () => {
@@ -14224,6 +14230,8 @@ async function sendDraft(){
 // Qué cambió en cada actualización, en palabras de todos los días. REGLA: cada vez que se publica el hub (o cambia algo que n8n hace solo)
 // se suma una línea ARRIBA, con el n siguiente. Solo lo que ya está publicado. El detalle técnico de n8n sigue en N8N_CAMBIOS.
 const NOVEDADES = [
+  { n:47, fecha:'22/12/2026', area:'Hub', txt:'El hub se actualiza solo cuando sale una versión nueva, sin perder lo que estás haciendo ni la conexión con Google.' },
+  { n:46, fecha:'22/12/2026', area:'Automático', txt:'Los certificados de origen de Nutrin que manda GMG por mail se guardan solos en la carpeta de la carga.' },
   { n:45, fecha:'22/12/2026', area:'Automático', txt:'Los archivos "POLIZA ..." que llegan por mail o están en las carpetas ahora se anotan solos como seguro.' },
   { n:44, fecha:'22/12/2026', area:'Automático', txt:'La IA que sugiere de qué carga es cada documento dudoso ya no tiene tope de gasto por mes.' },
   { n:43, fecha:'22/12/2026', area:'Automático', txt:'Dimipro: los escaneos y los Word que llegan por mail tampoco van solos si no se pudieron leer. Quedan en Para hacer hoy para mandarlos a mano.' },
@@ -20261,6 +20269,7 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
+  { fecha:'22/12/2026', versiones:['docs-2026-12-22b'], cambio:'Documentos: también lee los mails de GMG (gmgsrl.com.ar), que le tramita a Nutrin los certificados de origen y los manda respondiendo el mail de la factura.', control:'Cuando GMG manda el certificado, el origen de esa carga aparece como llegado en los documentos.' },
   { fecha:'22/12/2026', versiones:['docs-2026-12-22','carpetas-2026-12-22'], cambio:'Seguro: los archivos que se llaman "POLIZA ..." (o Póliza) ahora se reconocen como seguro, en los mails y en las carpetas; y "Seguro CO ..." ya no se toma por certificado de origen.', control:'Una "POLIZA ....pdf" nueva, por mail o en la carpeta de la carga, aparece como Seguro en los documentos.' },
   { fecha:'22/12/2026', versiones:['docs-2026-12-21g'], cambio:'Documentos: el revisor de casos dudosos con IA ya no tiene tope de gasto por mes (eran US$ 3). Sigue revisando cada documento una sola vez y hasta 5 por vuelta.', control:'Panel Automatización, Revisor de casos dudosos con IA: muestra lo gastado en el mes, sin tope.' },
   { fecha:'22/12/2026', versiones:['docs-2026-12-21f','dimipro-2026-12-22b'], cambio:'Dimipro, freno también para lo que llega por mail: el workflow de Documentos ya no copia lo que no pudo leer entero (escaneos, Word o PDF largos). Lo toma el workflow de Dimipro, que abre el archivo completo: si está bien lo manda en su próxima vuelta y, si no se puede leer, no va solo. Un BL escaneado que la IA ya leyó sigue yendo.', control:'Un certificado de origen escaneado que llega por mail aparece en Para hacer hoy, "Llegó y Dimipro no lo tiene", con el motivo.' },
@@ -23750,14 +23759,110 @@ document.addEventListener('keydown', e => {
   }
 });
 
+// ─── EL HUB SE ACTUALIZA SOLO (22/12/2026) ───────────────────────────────────
+// Cada 5 minutos (y al volver a la pestaña) mira si GitHub tiene un archivo más nuevo que el que está abierto. Si lo hay, recarga
+// solo cuando no se pierde nada: nada a medio escribir, ningún cartel abierto, nada guardándose, y 5 minutos sin tocar el hub
+// (o 1 minuto con la pestaña de fondo). Mientras tanto muestra un aviso con "Actualizar ahora".
+// La sesión de Google pasa a la página nueva por sessionStorage (solo esta pestaña) y se borra apenas se lee.
+const VER_PASE = 'hub_pase', VER_INTENTO = 'hub_ver_intento';
+const _ver = { nueva: 0, act: Date.now(), oculta: 0, tocado: '', vuelta: 0 };
+const verAbierta = () => { const t = Date.parse(document.lastModified || ''); return isNaN(t) ? 0 : t; };
+async function verRevisar(){
+  if(typeof location === 'undefined' || !/^http/.test(location.protocol || '') || !_fetchReal) return false;
+  try{
+    const r = await _fetchReal(location.pathname, { method: 'HEAD', cache: 'no-store' });
+    const t = r && r.ok ? Date.parse(r.headers.get('last-modified') || '') : NaN;
+    if(!isNaN(t) && verAbierta() && t > verAbierta() + 1000) _ver.nueva = t;
+  }catch(e){}
+  return !!_ver.nueva;
+}
+// Lo que se perdería al recargar. '' = nada.
+function verQuePierde(){
+  if(formularioAbierto()) return 'el formulario que tenés abierto';
+  if(_ver.tocado && _ver.tocado === currentView) return 'lo que escribiste o marcaste en esta pantalla';
+  if(Object.keys(cargasPend || {}).length) return 'los cambios de la tabla sin guardar';
+  const abierto = [...document.querySelectorAll('.modal-overlay,.ayuda-overlay,.confirm-overlay,.cf-detail-overlay,[role="dialog"],#t-edit')]
+    .some(e => e.getClientRects && e.getClientRects().length > 0);
+  if(abierto) return 'el cuadro que tenés abierto';
+  if(window._fcSelectedRows && window._fcSelectedRows.size) return 'las cargas que tenés seleccionadas';
+  return '';
+}
+const verGuardando = () => _redEnVuelo > 0 || Date.now() - _redUlt < 15000;
+function verQuieto(){
+  const ahora = Date.now();
+  if(document.hidden) return !!_ver.oculta && ahora - _ver.oculta >= 60000;
+  return ahora - _ver.act >= 5 * 60000;
+}
+// Si ya se recargó por esta versión y volvió a salir la vieja (GitHub tarda en repartirla), espera 10 minutos: nunca queda recargando.
+function verYaProbo(){
+  try{ const x = JSON.parse(sessionStorage.getItem(VER_INTENTO) || 'null'); return !!x && x.v === _ver.nueva && Date.now() - x.t < 10 * 60000; }catch(e){ return true; }
+}
+function verRecargar(){
+  try{
+    sessionStorage.setItem(VER_INTENTO, JSON.stringify({ v: _ver.nueva, t: Date.now() }));
+    sessionStorage.setItem(VER_PASE, JSON.stringify({ t: Date.now(), vista: currentView, negocio: negocioActivo, token: tokenVencido() ? '' : (accessToken || ''), exp: _tokenExp, emitido: _tokenEmitido, email: getMiEmail() }));
+  }catch(e){ return; }   // sin poder anotar el intento no se recarga
+  location.reload();
+}
+// Al arrancar: si viene de una actualización, recupera la sesión, el negocio y la pantalla.
+function verLlegar(){
+  let p = null;
+  try{ p = JSON.parse(sessionStorage.getItem(VER_PASE) || 'null'); sessionStorage.removeItem(VER_PASE); }catch(e){}
+  if(!p || Date.now() - p.t > 2 * 60000) return null;
+  if(p.negocio === 'axt' || p.negocio === 'buzaram') negocioActivo = p.negocio;
+  if(p.token && p.exp > Date.now()){
+    accessToken = p.token; _tokenExp = p.exp; _tokenEmitido = p.emitido || Date.now(); window._userEmail = p.email || '';
+    updateAuthUI(true);
+  }
+  return p;
+}
+function verAviso(){
+  let b = document.getElementById('ver-aviso');
+  if(!_ver.nueva || verYaProbo()){ if(b) b.style.display = 'none'; return; }
+  if(!b || !b.dataset.listo){
+    if(!b || !b.parentNode){ b = document.createElement('div'); b.id = 'ver-aviso'; document.body.appendChild(b); }
+    b.dataset.listo = '1';
+    b.setAttribute('role', 'status');
+    b.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);display:flex;gap:10px;align-items:center;background:var(--surface,#fff);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:8px 12px;font-size:12.5px;box-shadow:var(--shadow-lg);z-index:90;max-width:92vw;';
+    b.innerHTML = '<span>Hay una versión nueva del hub. Se actualiza sola cuando no lo estés usando.</span><button type="button" class="btn" onclick="verAhora()">Actualizar ahora</button>';
+  }
+  b.style.display = 'flex';
+}
+async function verAhora(){
+  if(_redEnVuelo > 0){ showToast('El hub está leyendo o guardando algo: probá en unos segundos.', 'info'); return; }
+  const p = verQuePierde();
+  if(p && !(await showConfirm('Actualizar el hub', 'Se pierde ' + p + '.', { icono: '🔄', okLabel: 'Actualizar igual' }))) return;
+  verRecargar();
+}
+function verIntentar(){
+  if(!_ver.nueva || verYaProbo()) return false;
+  if(!verQuieto() || verGuardando() || verQuePierde()) return false;
+  verRecargar(); return true;
+}
+async function verTick(){
+  if(!_ver.nueva && _ver.vuelta++ % 5 === 0) await verRevisar();
+  if(_ver.nueva && !verIntentar()) verAviso();
+}
+if(!window.__sinAutoGuardado){
+  ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(ev => document.addEventListener(ev, () => { _ver.act = Date.now(); }, { passive: true, capture: true }));
+  // Lo escrito o marcado en la pantalla cuenta como "a medio hacer" hasta cambiar de pantalla. Los buscadores no, ni la celda de la tabla (se guarda sola).
+  const toco = e => { const t = e.target || {}; if(e.type !== 'drop' && (t.type === 'search' || t.id === 't-edit' || /search|busca/i.test(t.id || ''))) return; _ver.tocado = currentView; };
+  ['input', 'change', 'drop'].forEach(ev => document.addEventListener(ev, toco, true));
+  document.addEventListener('visibilitychange', () => { _ver.oculta = document.hidden ? Date.now() : 0; if(!document.hidden){ _ver.act = Date.now(); verRevisar().then(n => { if(n) verAviso(); }); } });
+  setInterval(() => { verTick().catch(() => {}); }, 60000);
+}
+
 // ─── INIT ────────────────────────────────────────────────────────────────────
 window.onload=async()=>{
+  const pase = verLlegar();
   try{ await importarConfigDeEnlace(); }catch(e){ console.warn('Config del link:', e); }
   if(!accessToken && document.body.classList) document.body.classList.add('sin-google');
   updateNegocioPill();
   // Restore last view
   // Al abrir el hub se arranca en "Para hacer hoy" (pedido del usuario, 14/12/2026)
-  showView('hoy');
+  // (salvo que se acabe de actualizar solo: vuelve a la pantalla donde estabas)
+  showView((pase && _VIEW_SUBS[pase.vista] && pase.vista !== 'nueva_carga') ? pase.vista : 'hoy');
+  if(pase) showToast('El hub se actualizó. Los cambios están en Novedades del hub.', 'info', 6000);
   if(cfg.sheetId&&cfg.apiKey) loadData();
   else{showConfigPrompt();setSheetStatus('err','Sin configurar');}
   if(cfg.clientId) initGoogleAuth();
