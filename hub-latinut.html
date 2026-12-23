@@ -14280,6 +14280,7 @@ async function sendDraft(){
 // Qué cambió en cada actualización, en palabras de todos los días. REGLA: cada vez que se publica el hub (o cambia algo que n8n hace solo)
 // se suma una línea ARRIBA, con el n siguiente. Solo lo que ya está publicado. El detalle técnico de n8n sigue en N8N_CAMBIOS.
 const NOVEDADES = [
+  { n:50, fecha:'23/12/2026', area:'Documentos', txt:'Dimipro: si un documento quedó en la carpeta de otro contrato del mismo cliente y lote, se comparte igual y te avisa que el lote tiene dos carpetas.' },
   { n:49, fecha:'23/12/2026', area:'Cargas', txt:'Las cargas que llegan por mail ya traen el forwarder: Pluscargo o Transcargo. Si es Transcargo, elegís Done Deal o Done Deal FS en un desplegable, al guardar la carga o después con doble clic en la celda "proveedor" de la tabla.' },
   { n:48, fecha:'23/12/2026', area:'Automático', txt:'Los BL que Pluscargo contesta directo a una persona, sin pasar por operaciones@, también se guardan solos en la carga.' },
   { n:47, fecha:'22/12/2026', area:'Hub', txt:'El hub se actualiza solo cuando sale una versión nueva, sin perder lo que estás haciendo ni la conexión con Google.' },
@@ -14971,13 +14972,14 @@ async function dimiproCompartirDocs(docs, noVan){
   conFila = conFila.filter((x, i) => sel[i]);
   if(!conFila.length){ showToast('No quedó nada tildado: no se copió nada.', 'info'); return; }
   const p2 = n => String(n).padStart(2, '0');
-  let bien = 0, ya = 0, nro = 0; const fallas = [], copiados = [], creadas = new Set(), rutas = new Set();
+  let bien = 0, ya = 0, nro = 0; const fallas = [], copiados = [], creadas = new Set(), rutas = new Set(), otras = new Set();
   for(const x of conFila){
     const d = x.d, row = x.row, cli = String(row[COL.CUSTOMER] || '').trim();
     showToast('Copiando a la carpeta de Dimipro… ' + (++nro) + ' de ' + conFila.length + '\n' + (d.nombre || d.tipo), 'info', 120000);
     let lote = String(row[COL.LOTS] || '').trim(); if(/a\s*definir/i.test(lote)) lote = '';
     const r = await callAppScriptRaw('compartirDimipro', { fileId: dimiproFileId(d), tipo: d.tipo, version: d.version || '', cliente: cli, puerto: String(row[COL.PORT] || ''), contrato: String(row[COL.CONTRACT_CLIENTE] || ''), lote }, { silencioso: true });
     if(!r || !r.ok || !(r.copiado || r.ya) || !r.url){ fallas.push((d.nombre || d.tipo) + ': ' + ((r && (r.motivo || r.error)) || (r && r.ok ? 'el Apps Script no tiene la acción de Dimipro (falta implementar la versión nueva)' : 'sin respuesta'))); continue; }
+    if(r.otraCarpeta) otras.add(lote + ': hay documentos en la carpeta del contrato ' + r.otraCarpeta + ' y la carga dice ' + String(row[COL.CONTRACT_CLIENTE] || '').trim());
     const ahora = new Date();
     const reg = { f: ahora.getFullYear() + '-' + p2(ahora.getMonth() + 1) + '-' + p2(ahora.getDate()) + ' ' + p2(ahora.getHours()) + ':' + p2(ahora.getMinutes()), u: r.url, ya: !!r.ya, ruta: r.ruta || '', mano: true };
     const extra = Object.assign({}, d._extra || {}, { dimipro: reg });
@@ -14987,10 +14989,11 @@ async function dimiproCompartirDocs(docs, noVan){
   dimiproVistoGuardar();   // lo que acabo de compartir yo no se avisa de nuevo
   _hoyCache = null;
   await appendLog({ accion: 'compartir con Dimipro', customer: [...new Set(conFila.map(x => String(x.row[COL.CUSTOMER] || '').trim()))].join(', '),
-    detalle: bien + ' copiado' + (bien === 1 ? '' : 's') + (ya ? ', ' + ya + ' ya estaba' + (ya === 1 ? '' : 'n') : '') + (fallas.length ? ' · no: ' + fallas.join('; ') : '') });
+    detalle: bien + ' copiado' + (bien === 1 ? '' : 's') + (ya ? ', ' + ya + ' ya estaba' + (ya === 1 ? '' : 'n') : '') + (fallas.length ? ' · no: ' + fallas.join('; ') : '') + (otras.size ? ' · dos carpetas: ' + [...otras].join('; ') : '') });
+  const dosCarp = otras.size ? '\n⚠️ El lote tiene dos carpetas. ' + [...otras].join(' · ') + '. Fijate cuál es el contrato correcto y juntá los archivos.' : '';
   const hecho = dimiproAvisoTxt(copiados, creadas, rutas);
-  if(fallas.length) showToast((hecho ? hecho + '\n' : '') + 'Compartidos ' + (bien + ya) + ' de ' + conFila.length + '. No se pudo: ' + fallas.join(' · '), 'err', 12000);
-  else showToast(bien ? hecho + (ya ? '\n' + ya + ' ya los tenía' : '') : 'Dimipro ya los tenía: no se copió nada nuevo', bien ? 'ok' : 'info', 9000);
+  if(fallas.length) showToast((hecho ? hecho + '\n' : '') + 'Compartidos ' + (bien + ya) + ' de ' + conFila.length + '. No se pudo: ' + fallas.join(' · ') + dosCarp, 'err', 12000);
+  else showToast((bien ? hecho + (ya ? '\n' + ya + ' ya los tenía' : '') : 'Dimipro ya los tenía: no se copió nada nuevo') + dosCarp, bien ? 'ok' : 'info', dosCarp ? 14000 : 9000);
   if(typeof renderHoy === 'function') try { renderHoy(); } catch(e){}
 }
 
