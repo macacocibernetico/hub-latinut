@@ -2305,6 +2305,25 @@ function grupoForwarder(v){
   const k = claveForwarder(v);
   return k === 'TRANSCARGO' ? 'DONE DEAL' : k;
 }
+// Quién es el forwarder según el mail de carga o la planilla del despachante (casilla FORWARDER). Los mails dicen "Transcargo", nunca si
+// es Done Deal o Done Deal FS: eso lo elige la persona (pedido 23/12/2026). Si nombra a los dos o a ninguno, no se adivina: ''.
+// Misma regla en n8n (armar_filas.js).
+function forwarderDetectado(t){
+  const x = String(t || ''), plus = /plus\s*cargo/i.test(x), trans = /trans\s*cargo|done\s*deal/i.test(x);
+  return plus === trans ? '' : (plus ? 'Pluscargo' : 'Transcargo');
+}
+// Para los desplegables: los tres de siempre y después los demás que ya usa la planilla del negocio abierto.
+function opcionesForwarder(){
+  const fijos = ['Done Deal', 'Done Deal FS', 'Pluscargo'], ya = new Set(fijos.map(normTar).concat('TRANSCARGO'));
+  return fijos.concat(COL.PROVEEDOR_FLETE >= 0 ? getUnique(COL.PROVEEDOR_FLETE).filter(v => !ya.has(normTar(v))) : []);
+}
+function opcionesForwarderHtml(actual){
+  const a = String(actual || '').trim(), k = normTar(a), ops = opcionesForwarder();
+  const pri = !a ? '<option value="" selected>Elegí el forwarder…</option>'
+    : k === 'TRANSCARGO' ? '<option value="' + escH(a) + '" selected>Transcargo: ¿Done Deal o Done Deal FS?</option>'
+    : ops.some(o => normTar(o) === k) ? '' : '<option value="' + escH(a) + '" selected>' + escH(a) + '</option>';
+  return pri + ops.map(o => '<option value="' + escH(o) + '"' + (normTar(o) === k ? ' selected' : '') + '>' + escH(o) + '</option>').join('');
+}
 function contactosDeForwarder(nombre, lista){
   const k = grupoForwarder(nombre);
   if(!k) return [];
@@ -4752,7 +4771,7 @@ function normTar(v){
 function claveForwarder(v){
   const t = normTar(v);
   if(!t) return '';
-  if(t.indexOf('DONE DEAL') === 0) return 'DONE DEAL';
+  if(t.indexOf('DONE DEAL') === 0 || t === 'TRANSCARGO') return 'DONE DEAL';   // "Transcargo" = todavía no se eligió cuál de las dos
   return t;
 }
 
@@ -8574,6 +8593,7 @@ function editarCelda(r, c, inicial){
   if(_tablaParteDe.get(row) && colCompartida(c)){ anotarCeldaTabla(row, c, valorVisible(row, c)); return; }   // solo avisa: es del contenedor
   if(c === COL.CONTRACT_CLIENTE && inicial === undefined && editarContratoEnTabla(r, c)) return;
   if(c === COL.CUSTOMER && editarClienteEnTabla(r, c, inicial)) return;
+  if(c === COL.PROVEEDOR_FLETE && inicial === undefined && editarForwarderEnTabla(r, c)) return;
   marcarCelda(r, c);
   const td = celdaTd(r, c);
   if(!td) return;
@@ -8606,6 +8626,35 @@ function editarCelda(r, c, inicial){
   };
   inp.onblur = () => fin(!(sugerido && inp.value === sugerido));   // salir de la celda sin tocar la sugerencia no la escribe
   if(inp.focus){ inp.focus(); if(inicial === undefined && inp.select) inp.select(); }
+}
+
+// Doble clic en la celda "proveedor": desplegable con los forwarders. Escribiendo directo sobre la celda se sigue pudiendo poner
+// cualquier otro. Se guarda como toda edición de la tabla (toast y Ctrl+Z).
+function editarForwarderEnTabla(r, c){
+  const row = _tablaRows[r];
+  marcarCelda(r, c);
+  const td = celdaTd(r, c);
+  if(!td) return false;
+  const actual = String(valorVisible(row, c) || '').trim();
+  td.classList.add('editando');
+  td.innerHTML = '<select class="t-edit" id="t-edit" aria-label="Forwarder">' + opcionesForwarderHtml(actual) + '</select>';
+  const sel = document.getElementById('t-edit');
+  let terminado = false;
+  const fin = v => {
+    if(terminado) return; terminado = true;
+    const cambio = v !== null && String(v).trim() && String(v).trim() !== actual;
+    if(cambio) anotarCeldaTabla(row, c, String(v).trim());
+    renderCargas(); marcarCelda(r, c);
+    if(cambio) autoGuardarTabla();
+  };
+  sel.onchange = () => fin(sel.value);
+  sel.onkeydown = e => {
+    if(e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); fin(null); }
+    else if(e.key === 'Enter'){ e.preventDefault(); fin(sel.value); }
+  };
+  sel.onblur = () => fin(null);
+  if(sel.focus) sel.focus();
+  return true;
 }
 
 // Doble clic en la celda del contrato: en vez de escribir a mano, una lista con los contratos abiertos de ese cliente.
@@ -9696,7 +9745,7 @@ function getFormValues(prefix){
     'vessel','consol','etd','eta','port','exporter','customer',
     'documentos','lombard','clienteEnv','telex',
     'invoiceCliente','contractCliente','priceCFR','flete','totalCFR','incoterm',
-    'invoiceFCServ','priceFCServ',
+    'invoiceFCServ','priceFCServ','proveedorFlete',
     'pagareEnviado','pagareFirmado','fechaEstCobro','fechaCobro'
   ];
   const data = {};
@@ -10209,6 +10258,7 @@ function buildCargaForm(prefix, d={}, fullEdit=false){
     ${dateField(prefix,'etd','ETD',d.etd||'')}
     ${dateField(prefix,'eta','ETA *',d.eta||'')}
     ${smartField(prefix,'port','Port *',d.port||'','ej: Norfolk', COL.PORT)}
+    ${!fullEdit && COL.PROVEEDOR_FLETE >= 0 ? smartField(prefix,'proveedorFlete','Forwarder',d.proveedorFlete||'','ej: Done Deal', COL.PROVEEDOR_FLETE) : ''}
     ${COL.POL >= 0 ? manual(comboField('pol','POL (escribís o elegís de la lista)',d.pol||'','ej: BUE o CHILE', opcionesPol())) : ''}`);
 
   const bProveedor = bloque(3, 'Proveedor', `
@@ -14230,6 +14280,8 @@ async function sendDraft(){
 // Qué cambió en cada actualización, en palabras de todos los días. REGLA: cada vez que se publica el hub (o cambia algo que n8n hace solo)
 // se suma una línea ARRIBA, con el n siguiente. Solo lo que ya está publicado. El detalle técnico de n8n sigue en N8N_CAMBIOS.
 const NOVEDADES = [
+  { n:49, fecha:'23/12/2026', area:'Cargas', txt:'Las cargas que llegan por mail ya traen el forwarder: Pluscargo o Transcargo. Si es Transcargo, elegís Done Deal o Done Deal FS en un desplegable, al guardar la carga o después con doble clic en la celda "proveedor" de la tabla.' },
+  { n:48, fecha:'23/12/2026', area:'Automático', txt:'Los BL que Pluscargo contesta directo a una persona, sin pasar por operaciones@, también se guardan solos en la carga.' },
   { n:47, fecha:'22/12/2026', area:'Hub', txt:'El hub se actualiza solo cuando sale una versión nueva, sin perder lo que estás haciendo ni la conexión con Google.' },
   { n:46, fecha:'22/12/2026', area:'Automático', txt:'Los certificados de origen de Nutrin que manda GMG por mail se guardan solos en la carpeta de la carga.' },
   { n:45, fecha:'22/12/2026', area:'Automático', txt:'Los archivos "POLIZA ..." que llegan por mail o están en las carpetas ahora se anotan solos como seguro.' },
@@ -17164,7 +17216,17 @@ function fmtDateFromExcel(val){
     }
   }
 
+  // Forwarder: la casilla a la derecha de "FORWARDER" (hoy A12 / B12; se busca por el nombre, no por el lugar)
+  let fwdTexto = '';
+  Object.keys(ws).some(k => {
+    const m = k.match(/^([A-Z])(\d+)$/);
+    if(!m || !/^\s*FORWARDER\s*:?\s*$/i.test(String((ws[k] || {}).v || ''))) return false;
+    fwdTexto = cellVal(String.fromCharCode(m[1].charCodeAt(0) + 1) + m[2]);
+    return true;
+  });
+
   return {
+    forwarder: forwarderDetectado(fwdTexto), forwarderTexto: fwdTexto,
     vessel, port, booking, shipping, etd, eta, incoterm, exporter,
     lots: lots.join(', '),
     product,
@@ -17675,6 +17737,7 @@ function fillImportData(data){
   setDate('eta', data.eta);
   if(data.priceFOB) setField('pricefob', data.priceFOB);
   if(data.cNutrin) setField('cNutrin', data.cNutrin);
+  if(data.forwarder) setField('proveedorFlete', data.forwarder);
   // Also fill incoterm if field exists
   const incotermInp = document.getElementById(`${prefix}-incoterm`);
   if(incotermInp && data.incoterm) incotermInp.value = data.incoterm;
@@ -18089,7 +18152,7 @@ function datosCargaLote(it){
   const producto = productoSegunReglas(d0.product, it.customer, d0.port);
   const d = { tns: d0.tns, product: producto, packing: d0.packing, lots: d0.lots, pricefob: d0.priceFOB, cNutrin: d0.cNutrin, containers: (it.mail && typeof mcEsCantidadContenedores === 'function' && mcEsCantidadContenedores(it.containers)) ? '' : it.containers,
               booking: d0.booking, shipping: d0.shipping, vessel: d0.vessel, consol: it.consol, etd: d0.etd, eta: d0.eta,
-              port: d0.port, pol: it.pol, exporter: d0.exporter, customer: it.customer, contractProv: d0.contractProv || '' };
+              port: d0.port, pol: it.pol, exporter: d0.exporter, customer: it.customer, contractProv: d0.contractProv || '', proveedorFlete: d0.forwarder || '' };
   const n = parseSheetNum(d0.tns), p = parseSheetNum(d0.priceFOB);
   if(!isNaN(n) && n > 0 && !isNaN(p)) d.totalProv = String(redondear2(p * n));
   const k = contratosPara(it.customer, producto, d0.port);
@@ -18256,7 +18319,7 @@ function loteCambio(i, soloMostrar){
     }
     if(it.mail){
       const ed = it.edit = it.edit || {};
-      ['product', 'port', 'vessel', 'booking', 'shipping', 'packing', 'exporter'].forEach(k => {
+      ['product', 'port', 'vessel', 'booking', 'shipping', 'packing', 'exporter', 'forwarder'].forEach(k => {
         const el = document.getElementById('lt-' + i + '-' + k);
         const orig = el && el.getAttribute ? el.getAttribute('data-orig') : null;
         if(orig === null || orig === undefined) return;          // no es un campo dibujado de la tarjeta
@@ -18339,7 +18402,7 @@ async function guardarLote(){
   const detalle = pend.map(x => {
     const { d, contrato } = datosCargaLote(x.it);
     return '<div>• <b>' + escH(d.customer) + '</b> · ' + escH(d.product) + ' · ' + escH(d.tns) + ' tns · ' + escH(d.port) + ' · ETA ' + escH(d.eta) +
-           (d.pol ? ' · POL ' + escH(d.pol) : '') + ' · ' + nombres[contrato.estado] + (x.it.duda ? ' · ❓ NOP en duda' : '') + '</div>'
+           (d.pol ? ' · POL ' + escH(d.pol) : '') + (d.proveedorFlete ? ' · forwarder ' + escH(d.proveedorFlete) : '') + ' · ' + nombres[contrato.estado] + (x.it.duda ? ' · ❓ NOP en duda' : '') + '</div>'
       + (contrato.estado === 'ok' ? '<div style="margin-left:12px;color:var(--text3);">' + escH(contrato.contrato) + ' · precio ' + escH(d.priceCFR === '' ? '—' : d.priceCFR) + (d.flete === '' ? '' : ' + flete ' + escH(d.flete)) + ' · TOTAL FINAL ' + escH(d.totalFinal === '' ? '—' : d.totalFinal) + (d.fechaEstCobro ? ' · cobro est. ' + escH(d.fechaEstCobro) : '') + '</div>' : '');
   }).join('');
   const ok = await showConfirm('Agregar ' + pend.length + ' carga' + (pend.length > 1 ? 's' : '') + ' a la planilla',
@@ -19272,7 +19335,7 @@ async function mcTarjetasArgen(m, full){
     const polI = mcPolDeTexto(m.asunto + ' ' + cuerpo + ' ' + (data.port || ''));
     const mfn = a.nombre.match(/Ctto\.?\s*([A-Z]{0,3}\d{4,6})/i);
     const contratoProv = mfn ? mfn[1].replace(/\D/g, '') : [...new Set(tx.contratos.map(x => x.replace(/\D/g, '')).filter(Boolean))].join(', ');
-    const fuentes = Object.assign({ vessel: 'planilla (.xlsx)', port: 'planilla (.xlsx)', eta: 'planilla (.xlsx)', product: 'planilla (.xlsx)', tns: 'planilla (.xlsx)', priceFOB: 'planilla (.xlsx)', lots: 'planilla (.xlsx)', contractProv: mfn ? 'nombre de la planilla' : 'asunto del mail' }, tx.fuentes);
+    const fuentes = Object.assign({ vessel: 'planilla (.xlsx)', port: 'planilla (.xlsx)', eta: 'planilla (.xlsx)', product: 'planilla (.xlsx)', tns: 'planilla (.xlsx)', priceFOB: 'planilla (.xlsx)', forwarder: 'planilla (.xlsx), casilla FORWARDER', lots: 'planilla (.xlsx)', contractProv: mfn ? 'nombre de la planilla' : 'asunto del mail' }, tx.fuentes);
     const negA = negocioDeArgen(m.de, data.product);
     out.push(mcNuevaTarjeta({ clave: m.id + '|' + a.nombre, tipo: 'argen', negocio: negA, motivoNegocio: negA ? 'Argen Peanuts siempre va a AXT' : 'La mandaron desde Nutrin y es harina o aceite: elegí el negocio', archivo: a.nombre, data, mail,
       candidatos: [consigP], contractProv: contratoProv, fuentesCliente: fuenteP, consol: tx.consol ? tx.consol.iso : '', containers: sug.texto, pol: polI.pol, fuentes: Object.assign(fuentes, { pol: polI.fuente }, sug.cambio ? { contenedores: 'por las toneladas de la planilla (el mail decía ' + tx.contenedores + ')' } : {}), avisos: comunes.filter(x => !(Object.keys(porCtto).length && /No encontré el consignatario/.test(x))).concat(avisoP, sug.aviso ? [sug.aviso] : []),
@@ -19328,9 +19391,10 @@ async function mcTarjetasNutrin(m, full){
       else if(codigos.length && lotesCal.length > codigos.length) avisos.push('Calidad pasó ' + lotesCal.length + ' lotes y la planilla tiene ' + codigos.length + ' contratos (' + codigos.join(', ') + '): revisá cuáles son.');
     }
     if(!data.booking && bl) data.booking = bl.booking;
+    data.forwarder = forwarderDetectado(m.asunto) || forwarderDetectado(cuerpo);
     const polI = mcPolDeTexto(m.asunto + ' ' + cuerpo + ' ' + (data.port || ''));
     const neg = mcNegocioNutrin(data, m.asunto + '\n' + (bl ? 'PROFORMA ' + bl.proforma + ' ' + bl.destinatario : ''));
-    const fuentes = { vessel: 'planilla (PDF)', port: 'planilla (PDF)', eta: 'planilla (PDF)', product: notaProducto || 'planilla (PDF)', tns: 'planilla (PDF)', priceFOB: 'planilla (PDF)', lots: lotesCal.length ? 'respuesta de Calidad' : 'todavía no los mandó Calidad', contractProv: 'cuerpo del mail (lotes de la planilla)', pol: polI.fuente };
+    const fuentes = { vessel: 'planilla (PDF)', port: 'planilla (PDF)', eta: 'planilla (PDF)', product: notaProducto || 'planilla (PDF)', tns: 'planilla (PDF)', priceFOB: 'planilla (PDF)', forwarder: 'mail (asunto o cuerpo)', lots: lotesCal.length ? 'respuesta de Calidad' : 'todavía no los mandó Calidad', contractProv: 'cuerpo del mail (lotes de la planilla)', pol: polI.fuente };
     if(consol) fuentes.consol = 'cuerpo del mail (día de carga)';
     if(data.citas) Object.keys(data.citas).forEach(k => { if(k !== 'customer') fuentes[k] = conCita(fuentes[k] || '', data.citas[k]); });   // planilla leida con IA: la frase de cada dato
     out.push(mcNuevaTarjeta({ clave: m.id + '|' + (bl ? 'P' + bl.planilla : a.nombre), tipo: 'nutrin', negocio: neg.negocio, motivoNegocio: neg.motivo, archivo: a.nombre, data, mail,
@@ -19791,6 +19855,9 @@ function mcActualizarAvisos(i){
     if(mcEsCantidadContenedores(it.containers)) av.push('"' + it.containers + '" es una cantidad: no se carga. En Containers va el número de contenedor (se completa después); podés dejarlo vacío.');
     const prod = String(d.product || '').trim();
     if(prod && !getUnique(COL.PRODUCT).some(x => normTar(x) === normTar(prod))) av.push('El producto "' + prod + '" todavía no figura en las cargas de ' + neg + ': revisá que el nombre sea el mismo que usan en la planilla.');
+    const fwd = String(d.proveedorFlete || '').trim(), fwdTxt = String((it.data || {}).forwarderTexto || '').trim();
+    if(normTar(fwd) === 'TRANSCARGO') av.push('Forwarder: es Transcargo. Elegí Done Deal o Done Deal FS (si lo guardás así queda "Transcargo" y lo elegís después en la tabla).');
+    else if(!fwd) av.push(fwdTxt ? 'Forwarder: la planilla dice "' + fwdTxt + '", que no es Transcargo ni Pluscargo. Elegilo.' : 'Forwarder: no lo encontré en el mail ni en la planilla. Elegilo.');
     if(!d.etd) av.push('Falta la ETD: escribila (dd/mm/aaaa).');
     if(!d.eta) av.push('Falta la ETA: escribila (dd/mm/aaaa).');
     const fe = parseDate(d.etd), fa = parseDate(d.eta);
@@ -19840,6 +19907,7 @@ function mcTarjetaHtml(c, i){
     + campo('ETD', '<input id="lt-' + i + '-etd" value="' + escH(ed('etd')) + '" placeholder="dd/mm/aaaa"' + dis + ' oninput="loteCambio(' + i + ')">', 'etd')
     + campo('ETA', '<input id="lt-' + i + '-eta" value="' + escH(ed('eta')) + '" placeholder="dd/mm/aaaa"' + dis + ' oninput="loteCambio(' + i + ')">', 'eta')
     + campoEd('Buque', 'vessel') + campoEd('Booking', 'booking') + campoEd('Naviera', 'shipping', 'lt-navieras') + campoEd('Packing', 'packing', 'lt-packings') + campoEd('Exporter', 'exporter', 'lt-exporters')
+    + campo('Forwarder', '<select id="lt-' + i + '-forwarder" data-orig="' + escH(d0.forwarder || '') + '"' + dis + ' onchange="loteCambio(' + i + ')">' + opcionesForwarderHtml(ed('forwarder')) + '</select>', 'forwarder')
     + '<div class="mc-f"><div class="mc-k">Se carga en</div><select onchange="mcCambiarNegocio(' + _mc.cards.indexOf(c) + ',this.value)"' + dis + '>'
     + ['axt', 'buzaram'].map(n => '<option value="' + n + '"' + (c.negocio === n ? ' selected' : '') + '>' + MC_NOMBRES[n] + '</option>').join('') + '</select></div>'
     + '<div class="mc-f"><label class="lt-duda"><input type="checkbox" id="lt-' + i + '-duda" ' + (it.duda ? 'checked' : '') + dis + ' onchange="loteCambio(' + i + ')"> ¿NOP en duda?</label></div>'
@@ -20138,6 +20206,7 @@ function mcTarjetaDePropuesta(m, p){
   const resto = p.clave.slice(p.clave.indexOf('|') + 1);
   const tipo = q.tipo || p.tipo || m.tipo;
   const neg = tipo === 'argen' ? (negocioDeArgen(m.de || q.de, data.product) ? { negocio: 'axt', motivo: 'Argen Peanuts siempre va a AXT' } : { negocio: '', motivo: 'La mandaron desde Nutrin y es harina o aceite: elegí el negocio' }) : mcNegocioNutrin(data);
+  if(!data.forwarder && tipo === 'nutrin') data.forwarder = forwarderDetectado(m.asunto);   // cargas preparadas antes de que n8n leyera el forwarder
   const fuentes = {};
   Object.keys(data).forEach(k => { fuentes[k] = conCita('n8n (versión ' + (p.version || '?') + ')', citaIA(q, k)); });
   const avisos = (Array.isArray(q.avisos) ? q.avisos : []).concat(p.avisos ? String(p.avisos).split(/\s*\|\s*/).filter(Boolean) : []);
@@ -20269,6 +20338,9 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
+  { fecha:'23/12/2026', versiones:['etapa1-2026-12-23'], cambio:'Cargas desde los mails: cada carga preparada ya trae el forwarder (Transcargo o Pluscargo). En Argen sale de la casilla FORWARDER de la planilla del despachante; en Nutrin, del asunto o el cuerpo del mail. Es una regla fija, sin IA: si no lo dice, queda vacío.', control:'En Mails de carga, el campo Forwarder de cada tarjeta viene completo.' },
+  { fecha:'23/12/2026', versiones:['docs-2026-12-23b'], cambio:'Documentos: si en la misma cadena de mails llega otro PDF con un nombre que no dice nada (por ejemplo "DRAFT BL.pdf" con el BL corregido), ahora se lee. Antes n8n creía que era el mismo archivo y lo salteaba.', control:'El BL corregido que manda el forwarder respondiendo el mismo mail aparece en los documentos de su carga.' },
+  { fecha:'23/12/2026', versiones:['docs-2026-12-23'], cambio:'Documentos: también lee los mails que Pluscargo manda directo a una persona (antes solo los que llegaban por operaciones@). Los estados de cuenta no.', control:'Un BL que Pluscargo contesta directo aparece en los documentos de su carga.' },
   { fecha:'22/12/2026', versiones:['docs-2026-12-22b'], cambio:'Documentos: también lee los mails de GMG (gmgsrl.com.ar), que le tramita a Nutrin los certificados de origen y los manda respondiendo el mail de la factura.', control:'Cuando GMG manda el certificado, el origen de esa carga aparece como llegado en los documentos.' },
   { fecha:'22/12/2026', versiones:['docs-2026-12-22','carpetas-2026-12-22'], cambio:'Seguro: los archivos que se llaman "POLIZA ..." (o Póliza) ahora se reconocen como seguro, en los mails y en las carpetas; y "Seguro CO ..." ya no se toma por certificado de origen.', control:'Una "POLIZA ....pdf" nueva, por mail o en la carpeta de la carga, aparece como Seguro en los documentos.' },
   { fecha:'22/12/2026', versiones:['docs-2026-12-21g'], cambio:'Documentos: el revisor de casos dudosos con IA ya no tiene tope de gasto por mes (eran US$ 3). Sigue revisando cada documento una sola vez y hasta 5 por vuelta.', control:'Panel Automatización, Revisor de casos dudosos con IA: muestra lo gastado en el mes, sin tope.' },
