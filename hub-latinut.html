@@ -4268,13 +4268,31 @@ function contratosCerradosPara(customer, producto, puerto){
 }
 // Para elegir a mano: todos los contratos del cliente, primero los abiertos y despues los cerrados (pedido 28/12/2026: a veces la carga
 // sale de un contrato que ya se cerro). Los cerrados estan solo si ya se leyo la hoja: ver faltanCerrados().
-function contratosElegibles(cliente){
+// productos (pedido 28/12/2026): solo los contratos de ese producto; con la lista vacia, todos. Ver productosParaContrato().
+function contratosElegibles(cliente, productos){
   const cli = normTar((cliente || '').toString());
   if(!cli) return [];
-  const abiertos = new Set(contratos.map(k => normTar(k.contrato)));
+  const prods = (productos || []).map(normTar).filter(Boolean);
+  const clave = k => normTar(k.contrato) + '|' + normTar(k.producto);   // un mismo numero puede tener un renglon por producto (103DIM)
+  const abiertos = new Set(contratos.map(clave));
   const cerr = (_contratosCerr && _contratosCerrClave === (getNegocioConfig().sheetId || cfg.sheetId)) ? _contratosCerr : [];
   return contratos.filter(k => normTar(k.importador) === cli)
-    .concat(cerr.filter(k => normTar(k.importador) === cli && !abiertos.has(normTar(k.contrato))));
+    .concat(cerr.filter(k => normTar(k.importador) === cli && !abiertos.has(clave(k))))
+    .filter(k => !prods.length || prods.some(x => contratoAdmiteProducto(k, x)));
+}
+// De que producto tienen que ser los contratos de una carga: del suyo. Si esta en duda (NOP o vitaminas), de los dos.
+function productosParaContrato(row){
+  const p = String(valorVisible(row, COL.PRODUCT) || '').trim();
+  if(!p) return [];
+  if(enDudaNOP(row)) return [productoSinNOP(p), productoConNOP(p)];
+  if(enDudaVit(row)) return [productoSinVit(p), productoConVit(p)];
+  return [p];
+}
+function puertoAdmitido(k, puerto){ const x = normTar(puerto); return !x || !k.puertos.length || k.puertos.some(y => normTar(y) === x); }
+// Por que no se ofrece ninguno: el cliente tiene contratos, pero de otra cosa.
+function textoSinContratoDelProducto(cliente, productos){
+  const otros = [...new Set(contratosElegibles(cliente).map(k => k.producto).filter(Boolean))];
+  return (cliente || 'El cliente') + ' no tiene contratos abiertos ni cerrados' + (productos.length ? ' de "' + productos.join('" o "') + '"' : '') + '.' + (otros.length && productos.length ? ' Tiene de: ' + otros.join(', ') + '.' : '');
 }
 function faltanCerrados(){ return !!accessToken && (!_contratosCerr || _contratosCerrClave !== (getNegocioConfig().sheetId || cfg.sheetId)); }
 function textoOpcionContrato(k, i){
@@ -8635,19 +8653,22 @@ function editarCelda(r, c, inicial){
   td.innerHTML = '<input class="t-edit" id="t-edit">';
   const inp = document.getElementById('t-edit');
   inp.value = inicial !== undefined ? inicial : (actual || sugerido);
-  let terminado = false;
+  let terminado = false, elegir = [];
   const fin = (guardar, mover) => {
     if(terminado) return; terminado = true;
     if(guardar){
-      anotarCeldaTabla(row, c, inp.value);
-      if(c === COL.PRODUCT) (row._grupo || [row]).forEach(x => propagarProductoATabla(x, inp.value));
+      const fs = c === COL.PRODUCT && inp.value.trim() && normTar(inp.value) !== normTar(actual) ? (row._grupo || [row]) : [];
+      // Si en alguna hay que elegir el contrato (o falta leer los cerrados) no se anota NADA todavia, porque lo anotado se guarda solo: lo hace contratoTrasProducto.
+      if(fs.some(x => faltaElegirContrato(x, inp.value)) && !fs.some(x => choqueLoteVitaminas(inp.value, valorVisible(x, COL.LOTS)))) elegir = fs;
+      else if(anotarCeldaTabla(row, c, inp.value) !== false) fs.forEach(x => propagarProductoATabla(x, inp.value));
       if(c === COL.CONTRACT_CLIENTE) propagarContratoATabla(row, inp.value);
     }
     const filaDebajo = _tablaRows[r + 1];
     renderCargas();
     if(guardar && c === COL.ETA && ordenPorETAActivo()) seguirFilaTras(row, c, filaDebajo, mover);
     else if(mover) moverSel(mover[0], mover[1]); else marcarCelda(r, c);
-    if(guardar) autoGuardarTabla();
+    if(guardar && elegir.length) contratoTrasProducto(row, elegir.map(x => [x, inp.value]));   // guarda recien cuando se elige el contrato
+    else if(guardar) autoGuardarTabla();
   };
   inp.onkeydown = e => {
     if(e.key === 'Enter'){ e.preventDefault(); fin(true, [1, 0]); }
@@ -8687,7 +8708,7 @@ function editarForwarderEnTabla(r, c){
   return true;
 }
 
-// Orden para elegir: primero los que van con el producto y el puerto de la carga; entre iguales, los abiertos antes que los cerrados.
+// Orden para elegir: primero los que van con el puerto de la carga; entre iguales, los abiertos antes que los cerrados.
 function ordenarElegibles(cands, compat, actual){
   return cands.map(k => ({ k, ok: compat(k), esActual: normTar(k.contrato) === normTar(actual) }))
     .sort((a, b) => (b.ok - a.ok) || (!!a.k.cerrado - !!b.k.cerrado) || String(a.k.contrato).localeCompare(String(b.k.contrato)));
@@ -8701,12 +8722,16 @@ function ordenarElegibles(cands, compat, actual){
 function editarContratoEnTabla(r, c, clienteNuevo, yaLeidos){
   const row = _tablaRows[r];
   const cliente = (clienteNuevo || valorVisible(row, COL.CUSTOMER) || '').toString().trim();
-  let cands = contratosElegibles(cliente);
+  const prods = productosParaContrato(row);
+  let cands = contratosElegibles(cliente, prods);
   // Los cerrados se leen la primera vez que hacen falta. Con abiertos la lista se abre ya y los cerrados se suman al llegar;
   // sin abiertos se espera la lectura y recien ahi se abre la lista (o el texto libre, si tampoco hay cerrados).
   const leer = !yaLeidos && !!cliente && faltanCerrados();
   if(!cands.length){
-    if(!leer) return false;
+    if(!leer){
+      if(!clienteNuevo && contratosElegibles(cliente).length) showToast(textoSinContratoDelProducto(cliente, prods) + ' Si igual va con uno de esos, escribí el número.', 'warn', 9000);
+      return false;
+    }
     marcarCelda(r, c);
     showToast('Buscando los contratos cerrados de ' + cliente + '…', 'info', 3000);
     const sid = getNegocioConfig().sheetId || cfg.sheetId;
@@ -8714,7 +8739,7 @@ function editarContratoEnTabla(r, c, clienteNuevo, yaLeidos){
       const r2 = _tablaRows.indexOf(row);
       if(r2 < 0 || sid !== (getNegocioConfig().sheetId || cfg.sheetId)) return;   // cambio la vista o el negocio
       if(editarContratoEnTabla(r2, c, clienteNuevo, true)) return;
-      if(clienteNuevo) showToast('No se cambió el cliente: ' + clienteNuevo + ' no tiene contratos abiertos ni cerrados. Cargá primero su contrato en Contratos y después cambiá el cliente.', 'warn', 9000);
+      if(clienteNuevo) showToast('No se cambió el cliente: ' + textoSinContratoDelProducto(clienteNuevo, prods) + ' Cargá primero su contrato en Contratos y después cambiá el cliente.', 'warn', 9000);
       else editarCelda(r2, c, valorVisible(row, c).trim());
     });
     return true;
@@ -8723,18 +8748,17 @@ function editarContratoEnTabla(r, c, clienteNuevo, yaLeidos){
   const td = celdaTd(r, c);
   if(!td) return false;
   const actual = clienteNuevo ? '' : valorVisible(row, c).trim();
-  const prod = normTar(valorVisible(row, COL.PRODUCT)), pto = normTar(valorVisible(row, COL.PORT));
-  const compat = k => (!prod || contratoAdmiteProducto(k, prod)) && (!pto || !k.puertos.length || k.puertos.some(x => normTar(x) === pto));
+  const compat = k => puertoAdmitido(k, valorVisible(row, COL.PORT));
   const usd = n => isNaN(n) ? '—' : 'USD ' + n.toLocaleString('es-AR', { maximumFractionDigits: 2 });
   const opcionesHtml = () => '<option value="">' + (clienteNuevo ? 'Elegí el contrato de ' + escH(String(clienteNuevo)) + '…' : actual ? escH(actual) + ' (sin cambios)' : 'Elegí un contrato…') + '</option>'
     + ordenarElegibles(cands, compat, actual).filter(o => !o.esActual).map(o => '<option value="' + cands.indexOf(o.k) + '">'
-      + escH((o.k.cerrado ? 'CERRADO · ' : '') + o.k.contrato + ' · ' + (o.k.producto || '—') + ' · ' + (o.k.puertoTxt || 'sin puerto') + ' · ' + usd(o.k.price) + (o.ok ? '' : ' ⚠ otro producto/puerto')) + '</option>').join('');
+      + escH((o.k.cerrado ? 'CERRADO · ' : '') + o.k.contrato + ' · ' + (o.k.producto || '—') + ' · ' + (o.k.puertoTxt || 'sin puerto') + ' · ' + usd(o.k.price) + (o.ok ? '' : ' ⚠ otro puerto')) + '</option>').join('');
   td.classList.add('editando');
   td.innerHTML = '<select class="t-edit" id="t-edit">' + opcionesHtml() + '</select>';
   const sel = document.getElementById('t-edit');
   let terminado = false;
   if(leer) cargarContratosCerrados().then(() => {
-    const todos = contratosElegibles(cliente);
+    const todos = contratosElegibles(cliente, prods);
     if(terminado || todos.length === cands.length) return;
     cands = todos; sel.innerHTML = opcionesHtml();   // los abiertos van primero: sus posiciones no cambian
   });
@@ -8846,8 +8870,9 @@ function editarClienteEnTabla(r, c, inicial){
     }
     // Cambiar el cliente obliga a elegir un contrato de ese cliente: los dos se guardan juntos, con todo lo que sale
     // del contrato (precio, flete, servicios, totales, fecha estimada de cobro). Sin contrato elegido no cambia nada.
-    if(!contratosElegibles(nuevo).length && !faltanCerrados()){
-      showToast('No se cambió el cliente: ' + nuevo + ' no tiene contratos abiertos ni cerrados. Cargá primero su contrato en Contratos y después cambiá el cliente.', 'warn', 9000);
+    const prods = productosParaContrato(row);
+    if(!contratosElegibles(nuevo, prods).length && !faltanCerrados()){
+      showToast('No se cambió el cliente: ' + textoSinContratoDelProducto(nuevo, prods) + ' Cargá primero su contrato en Contratos y después cambiá el cliente.', 'warn', 9000);
       return;
     }
     const r2 = _tablaRows.indexOf(row);
@@ -8957,16 +8982,17 @@ function botonTelexCadBank(){ return ''; }
 // precio, flete, incoterm, servicios, Total CFR, TOTAL FINAL, precio final x tn y fecha estimada de cobro. Todo queda como cambio
 // pendiente en amarillo (y se guarda solo como cualquier edicion de la tabla). Las columnas con formula en la planilla no se tocan:
 // se recalculan solas y el hub las vuelve a leer despues de guardar.
-function contratoPorNumero(numero){
-  const n = normTar(numero);
+// Si el numero tiene un renglon por producto, el del producto de la carga.
+function contratoPorNumero(numero, producto){
+  const n = normTar(numero), prod = normTar(producto);
   if(!n) return null;
-  return contratos.find(k => normTar(k.contrato) === n) ||
-    ((_contratosCerr || []).find(k => normTar(k.contrato) === n) || null);
+  const de = lista => { const l = (lista || []).filter(k => normTar(k.contrato) === n); return (prod && l.find(k => contratoAdmiteProducto(k, prod))) || l[0] || null; };
+  return de(contratos) || de(_contratosCerr);
 }
 function propagarContratoATabla(row, numero){
   const nuevo = (numero || '').toString().trim();
   if(!nuevo) return;
-  const k = contratoPorNumero(nuevo);
+  const k = contratoPorNumero(nuevo, valorVisible(row, COL.PRODUCT));
   const fila = 'Fila ' + row._sheetRow;
   if(!k){
     if(contratos.length) showToast('⚠ ' + fila + ': no encontré el contrato ' + nuevo + ' entre los abiertos ni los cerrados. Cambió el número, pero no recalculé precio ni totales.', 'warn', 9000);
@@ -8986,10 +9012,31 @@ function propagarContratoATabla(row, numero){
 // corresponde: precio, flete, servicios y totales. Quedan como cambios pendientes, en
 // amarillo, para revisarlos antes de guardar. Las columnas con formula no se tocan.
 let _avisoTabla = '';
-function propagarProductoATabla(row, nuevoProd){
+// Cambio de producto en la tabla con mas de un contrato posible (o solo cerrados): se elige en una ventana y se guarda todo junto.
+// Hasta que no se elige no se escribe nada. rowCelda: la fila editada (null si vino de pegar, donde el producto ya quedo escrito). pares: [[row, producto nuevo]].
+function faltaElegirContrato(row, nuevo){ const p = planCambioProducto(row, nuevo); return p.opciones.length > 0 || (!p.k && faltanCerrados()); }
+async function contratoTrasProducto(rowCelda, pares){
+  const neg = negocioActivo;
+  await cargarContratosCerrados();
+  if(neg !== negocioActivo) return;
+  const items = pares.map(([row, nuevo]) => ({ row, nuevo: String(nuevo).trim(), opciones: planCambioProducto(row, nuevo).opciones }));
+  const conOpc = items.filter(x => x.opciones.length);
+  const ks = conOpc.length ? await pedirContratoDelProducto(conOpc) : [];
+  if(neg !== negocioActivo) return;
+  if(!ks || ks.some(k => !k)){
+    showToast(rowCelda ? 'No se cambió el producto: faltó elegir el contrato.' : '⚠ Pegaste el producto pero no elegiste el contrato: el contrato y los precios quedaron como estaban. Ctrl+Z deshace el pegado.', 'warn', 9000);
+    return;
+  }
+  if(rowCelda && anotarCeldaTabla(rowCelda, COL.PRODUCT, items[0].nuevo) === false) return;
+  items.forEach(x => { const j = conOpc.indexOf(x); propagarProductoATabla(x.row, x.nuevo, j >= 0 ? ks[j] : undefined); });
+  if(currentView === 'cargas') renderCargas();
+  autoGuardarTabla();
+}
+// elegido: ver planCambioProducto.
+function propagarProductoATabla(row, nuevoProd, elegido){
   const nuevo = (nuevoProd || '').toString().trim();
   if(!nuevo) return;
-  const plan = planCambioProducto(row, nuevo);
+  const plan = planCambioProducto(row, nuevo, elegido);
   let tocadas = 0;
   plan.valores.forEach(v => {
     if(esColFormula(v.col)) return;
@@ -9004,7 +9051,7 @@ function propagarProductoATabla(row, nuevoProd){
       ? '🔄 ' + fila + ': el producto pasó a "' + plan.nuevo + '" y también cambiaron ' + camb.length + ' valor' + (camb.length > 1 ? 'es' : '') + ' del contrato:\n' + lineas + (camb.length > 5 ? '\n• y ' + (camb.length - 5) + ' más…' : '') + '\nSe guardan solos (Ctrl+Z para deshacer).'
       : '🔄 ' + fila + ': el producto pasó a "' + plan.nuevo + '". El contrato da los mismos valores, no cambió nada más.';
     _avisoTabla = camb.length ? fila + ': producto → ' + plan.nuevo + ' · ' + camb.length + ' valor' + (camb.length > 1 ? 'es' : '') + ' del contrato actualizados (en amarillo)' : '';
-    showToast(msg, 'warn', 10000);
+    showToast(msg + (plan.aviso ? '\n⚠ ' + plan.aviso : ''), 'warn', 10000);
   } else if(plan.aviso){
     _avisoTabla = fila + ': ' + plan.aviso;
     showToast('⚠ ' + fila + ': ' + plan.aviso, 'warn', 10000);
@@ -9302,10 +9349,14 @@ function tablaPegar(e){
   _tablaAncla = { r: g.r1, c: _tablaCols[g.k1] };
   marcarCelda(r2, _tablaCols[k2], true);
   // Cambiar el producto arrastra el contrato (precios, flete, totales): solo se hace con pocos para no llenar la pantalla de avisos.
-  if(productos.length && productos.length <= 3) productos.forEach(p => propagarProductoATabla(p[0], p[1]));
+  if(productos.length && productos.length <= 3){
+    const pend = productos.filter(p => String(p[1] || '').trim() && faltaElegirContrato(p[0], p[1]));
+    productos.filter(p => pend.indexOf(p) < 0).forEach(p => propagarProductoATabla(p[0], p[1]));
+    if(pend.length) contratoTrasProducto(null, pend);
+  }
   if(contratosPegados.length && contratosPegados.length <= 3) contratosPegados.forEach(p => propagarContratoATabla(p[0], p[1]));
   let msg = '📋 ' + puestas + ' celda' + (puestas === 1 ? ' pegada' : 's pegadas') + '.';
-  if(productos.length > 3) msg += ' Cambiaste el Producto en ' + productos.length + ' cargas: los precios del contrato no se recalcularon.';
+  if(productos.length > 3) msg += ' Cambiaste el Producto en ' + productos.length + ' cargas: el contrato y los precios quedaron como estaban, revisalos.';
   if(formulas) msg += ' ' + formulas + ' con fórmula no se tocaron.';
   if(fuera) msg += ' ' + fuera + ' quedaron fuera de la tabla.';
   if(deNegocio) msg += ' ' + deNegocio + ' no se tocaron: en un contenedor juntado, lo de cada negocio va en el reparto y lo del contenedor en la fila juntada.';
@@ -10165,7 +10216,7 @@ function buscarContratos(prefix){
 
   if(!encontrados.length){
     // Nada coincide justo: como ultimo recurso se ofrecen todos los del cliente (abiertos y cerrados), sin aplicar ninguno solo.
-    const otros = contratosElegibles(customer);
+    const otros = contratosElegibles(customer, [producto]);   // del mismo producto: lo que no coincide es el puerto
     if(otros.length){
       window['_contratos_' + prefix] = otros; window['_contratosOtros_' + prefix] = true;
       caja.innerHTML = '<div style="color:var(--warn);margin-bottom:6px;">⚠ ' + textoSinContrato(customer, producto, puerto) + ' Si igual va con uno de sus contratos, elegilo (si no, cargá los valores a mano):</div>' +
@@ -14349,6 +14400,7 @@ async function sendDraft(){
 // Qué cambió en cada actualización, en palabras de todos los días. REGLA: cada vez que se publica el hub (o cambia algo que n8n hace solo)
 // se suma una línea ARRIBA, con el n siguiente. Solo lo que ya está publicado. El detalle técnico de n8n sigue en N8N_CAMBIOS.
 const NOVEDADES = [
+  { n:58, fecha:'28/12/2026', area:'Contratos', txt:'Al elegir contrato solo aparecen los del producto de la carga; si está en duda (NOP o vitaminas), aparecen los de los dos. Y al pasar una carga de NOP a común, o al revés, cambia también el contrato: si hay más de uno posible, te lo hace elegir.' },
   { n:57, fecha:'28/12/2026', area:'Contratos', txt:'Botón "Sin contrato" en Cargas: junta las cargas que todavía no tienen contrato, elegís el contrato una vez por grupo y se completan precio, flete, servicios, totales y fecha estimada de cobro. Antes de guardar te muestra los cambios.' },
   { n:56, fecha:'28/12/2026', area:'Contratos', txt:'Los contratos cerrados también se pueden elegir: en la celda del contrato de la Tabla, en el botón Contrato y al cambiar el cliente aparecen después de los abiertos, marcados CERRADO. En Nueva carga, si ninguno coincide justo, se ofrecen todos los de ese cliente.' },
   { n:55, fecha:'28/12/2026', area:'Automático', txt:'Los documentos de otro negocio ya no aparecen para revisar: si los lotes, los contenedores, el booking o la OV de un documento no están en la planilla de AXT ni en la de Buzaram, n8n lo aparta solo. No importa qué forwarder sea. Si después cargás esa operación, dentro de los 7 días del mail se ata sola.' },
@@ -17876,44 +17928,71 @@ function planCambioNOP(row, aNOP){
 }
 // Lo mismo para cualquier producto nuevo. `valores` trae todo lo que dice el contrato
 // (igual o distinto a lo actual); `cambios`, solo lo que realmente cambia.
-function planCambioProducto(row, nuevo){
+// El contrato: si el que tiene la carga ya es de ese producto, se queda; si hay un unico abierto para ese producto y puerto, pasa a ese; si no,
+// `opciones` trae los del cliente para ese producto (abiertos y cerrados) y hay que elegir. elegido: un contrato, o 'solo' = no tocar el contrato.
+function planCambioProducto(row, nuevo, elegido){
   const t = c => (c >= 0 ? (row[c] || '') : '').toString().trim();
   const actual = t(COL.PRODUCT);
   nuevo = (nuevo || '').toString().trim();
   const cambios = [], valores = [];
   if(normTar(nuevo) !== normTar(actual)) cambios.push({ col: COL.PRODUCT, nombre: 'Product', antes: actual, despues: nuevo });
-  const encontrados = contratosPara(t(COL.CUSTOMER), nuevo, t(COL.PORT));
+  const abiertos = contratosPara(t(COL.CUSTOMER), nuevo, t(COL.PORT));
+  const opciones = contratosElegibles(t(COL.CUSTOMER), [nuevo]);
+  const num = normTar(t(COL.CONTRACT_CLIENTE));
+  const k = elegido === 'solo' ? null : elegido || (num && opciones.find(o => normTar(o.contrato) === num)) || (abiertos.length === 1 ? abiertos[0] : null);
   let aviso = '';
-  if(encontrados.length === 1){
-    const v = calcularDesdeContrato(encontrados[0], t(COL.TNS), t(COL.PORT));
-    CAMPOS_CONTRATO_NOP.forEach(([k, nombre, prop]) => {
-      const col = COL[k];
-      if(col === undefined || col < 0) return;
-      const nv = v[prop];
-      if(nv === '' || nv === undefined || nv === null){
-        if(prop === 'flete' && t(col)) aviso += 'El contrato de ' + nuevo + ' no tiene flete y la carga tiene ' + t(col) + ': quedó como estaba. ';
-        return;
-      }
-      const ant = t(col);
-      valores.push({ col, nombre, valor: String(nv) });
-      const igual = (!isNaN(numeroCelda(ant)) && !isNaN(numeroCelda(nv)) && Math.abs(numeroCelda(ant) - numeroCelda(nv)) < 0.005) ||
-                    ant.toLowerCase() === String(nv).toLowerCase();
-      if(!igual) cambios.push({ col, nombre, antes: ant, despues: String(nv) });
+  if(k){
+    const vis = row.slice(); vis._sheetRow = row._sheetRow; vis[COL.PRODUCT] = nuevo;
+    const pc = planCambioContrato(vis, k);
+    pc.cambios.forEach(c => cambios.push(c));
+    aviso = pc.avisos.join(' ');
+    const v = calcularDesdeContrato(k, t(COL.TNS), t(COL.PORT));
+    CAMPOS_CONTRATO_NOP.forEach(([clave, nombre, prop]) => {
+      const col = COL[clave], nv = v[prop];
+      if(col !== undefined && col >= 0 && nv !== '' && nv !== undefined && nv !== null) valores.push({ col, nombre, valor: String(nv) });
     });
-  } else if(encontrados.length === 0){
-    aviso = 'No encontré contrato de ' + (t(COL.CUSTOMER) || '(sin cliente)') + ' para "' + nuevo + '"' + (t(COL.PORT) ? ' a ' + t(COL.PORT) : '') + ': solo cambia el producto y el precio queda como estaba. Revisalo a mano.';
+    pc.cambios.forEach(c => { if(!valores.some(x => x.col === c.col)) valores.push({ col: c.col, nombre: c.nombre, valor: c.despues }); });   // fecha estimada, servicios en 0
+  } else if(elegido === 'solo'){
+    aviso = 'Cambia solo el producto: el contrato y los precios quedan como estaban.';
+  } else if(!opciones.length){
+    aviso = 'No encontré contrato de ' + (t(COL.CUSTOMER) || '(sin cliente)') + ' para "' + nuevo + '": solo cambia el producto, y el contrato y el precio quedan como estaban. Revisalo a mano.';
   } else {
-    aviso = 'Hay ' + encontrados.length + ' contratos de ' + t(COL.CUSTOMER) + ' para "' + nuevo + '": solo cambia el producto, elegí el contrato a mano.';
+    aviso = (opciones.length === 1 ? 'Hay 1 contrato' : 'Hay ' + opciones.length + ' contratos') + ' de ' + t(COL.CUSTOMER) + ' para "' + nuevo + '" y hay que elegir: por ahora cambia solo el producto.';
   }
-  return { actual, nuevo, cambios, valores, aviso, contratos: encontrados.length };
+  return { actual, nuevo, cambios, valores, aviso, contratos: k ? 1 : abiertos.length === 1 ? 0 : abiertos.length, k, opciones: k || elegido === 'solo' ? [] : opciones };
+}
+// Pide el contrato del producto nuevo para cada carga. items: [{ row, nuevo, opciones }]. Devuelve null si se cancela, o una lista con el
+// contrato elegido de cada una ('solo' = cambiar solo el producto; null = no eligio, esa carga no se toca).
+async function pedirContratoDelProducto(items){
+  const usd = n => isNaN(n) ? '—' : 'USD ' + n.toLocaleString('es-AR', { maximumFractionDigits: 2 });
+  const det = '<div class="sc-detalle">' + items.map((it, i) => '<div class="sc-g"><div class="sc-cab"><b>Fila ' + it.row._sheetRow + ' · ' + escH(String(valorCelda(it.row, COL.CUSTOMER)).trim() || '—') + '</b><span>pasa a ' + escH(it.nuevo) + '</span></div>'
+    + '<div style="color:var(--text3);margin-bottom:6px;">Contrato actual: ' + escH(String(valorCelda(it.row, COL.CONTRACT_CLIENTE)).trim() || '(sin contrato)') + '</div>'
+    + '<select id="pcp-k-' + i + '" aria-label="Contrato de la fila ' + it.row._sheetRow + '"><option value="">Elegir contrato…</option>'
+    + ordenarElegibles(it.opciones, k => puertoAdmitido(k, valorCelda(it.row, COL.PORT)), '').map(o => '<option value="' + it.opciones.indexOf(o.k) + '">' + escH((o.k.cerrado ? 'CERRADO · ' : '') + o.k.contrato + ' · ' + (o.k.producto || '—') + ' · ' + (o.k.puertoTxt || 'sin puerto') + ' · ' + usd(o.k.price)
+      + (isNaN(o.k.flete) ? '' : ' + flete ' + usd(o.k.flete)) + (o.ok ? '' : ' ⚠ otro puerto')) + '</option>').join('')
+    + '<option value="solo">Cambiar solo el producto, sin tocar el contrato</option></select></div>').join('') + '</div>';
+  const ok = await showConfirm('Elegí el contrato del producto nuevo', 'Al cambiar el producto cambia el contrato, y acá hay más de uno posible. Lo que dejes sin elegir no se cambia.', { icono: '📑', okLabel: 'Seguir', detalle: det });
+  if(!ok) return null;
+  return items.map((it, i) => { const v = String((document.getElementById('pcp-k-' + i) || {}).value || ''); return v === 'solo' ? 'solo' : v === '' ? null : it.opciones[parseInt(v, 10)] || null; });
 }
 
 async function resolverNOP(idxs, aNOP){
   idxs = (idxs || []).filter(i => filaPorIdx(i));
   if(!idxs.length){ showToast('Tildá primero las cargas', 'info'); return; }
   if(!accessToken){ alert('Conectate con Google primero para escribir en la planilla.'); return; }
-  const filas = idxs.map(i => filaPorIdx(i));
-  const planes = filas.map(r => planCambioNOP(r, aNOP));
+  if(!contratos.length){ try{ await loadContratos(); }catch(e){} }
+  await cargarContratosCerrados();
+  let filas = idxs.map(i => filaPorIdx(i));
+  let planes = filas.map(r => planCambioNOP(r, aNOP));
+  const elegir = filas.map((row, i) => ({ row, i, nuevo: planes[i].nuevo, opciones: planes[i].opciones })).filter(x => x.opciones.length);
+  const sinElegir = [];
+  if(elegir.length){
+    const ks = await pedirContratoDelProducto(elegir);
+    if(!ks) return;
+    elegir.forEach((x, j) => { if(ks[j]) planes[x.i] = planCambioProducto(x.row, x.nuevo, ks[j]); else { sinElegir.push('fila ' + x.row._sheetRow); planes[x.i] = null; } });
+    filas = filas.filter((r, i) => planes[i]); planes = planes.filter(Boolean);
+    if(!filas.length){ showToast('No se cambió nada: faltó elegir el contrato.', 'warn', 7000); return; }
+  }
   const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const detalle = filas.map((r, k) => {
     const p = planes[k];
@@ -17922,7 +18001,7 @@ async function resolverNOP(idxs, aNOP){
       : '<div style="margin-left:12px;color:var(--text3);">Sin cambios de datos (ya estaba así)</div>';
     return '<div style="margin-bottom:8px;"><b>Fila ' + r._sheetRow + '</b> · ' + esc((r[COL.CUSTOMER]||'').trim() || '—') + lin +
            (p.aviso ? '<div style="margin-left:12px;color:var(--warn);">⚠ ' + esc(p.aviso) + '</div>' : '') + '</div>';
-  }).join('');
+  }).join('') + (sinElegir.length ? '<div style="color:var(--warn);">⚠ Sin contrato elegido, no cambian: ' + esc(sinElegir.join(', ')) + '</div>' : '');
   const ok = await showConfirm(aNOP ? 'Pasar a NOP' : 'Pasar a común (no NOP)',
     'Se cambia el producto y los valores del contrato en la planilla, y se saca la marca violeta.',
     { icono: '🔄', okLabel: aNOP ? 'Confirmar: es NOP' : 'Confirmar: es común', detalle });
@@ -18148,7 +18227,8 @@ function planCambioContrato(row, k){
     else if(!k.formulaPago && t(COL.FECHA_EST_COBRO)) avisos.push('El contrato ' + k.contrato + ' no tiene "Formula pago": la fecha estimada de cobro (' + t(COL.FECHA_EST_COBRO) + ') queda como estaba y puede ser la del contrato anterior. Revisala.');
   }
   const prod = normTar(t(COL.PRODUCT));
-  if(prod && !contratoAdmiteProducto(k, prod)) avisos.push('El contrato ' + k.contrato + ' es de "' + k.producto + '" y la carga es de "' + t(COL.PRODUCT) + '": revisá que sea el correcto.');
+  if(prod && !contratoAdmiteProducto(k, prod) && productosParaContrato(row).some(x => contratoAdmiteProducto(k, normTar(x)))) avisos.push('La carga está en duda y este contrato es de "' + k.producto + '": si al resolverla queda del otro producto, el contrato se cambia.');
+  else if(prod && !contratoAdmiteProducto(k, prod)) avisos.push('El contrato ' + k.contrato + ' es de "' + k.producto + '" y la carga es de "' + t(COL.PRODUCT) + '": revisá que sea el correcto.');
   const pto = normTar(t(COL.PORT));
   if(pto && k.puertos.length && !k.puertos.some(x => normTar(x) === pto)) avisos.push('El contrato ' + k.contrato + ' es para ' + k.puertos.join(' / ') + ' y la carga va a ' + t(COL.PORT) + '.');
   return { actual: t(COL.CONTRACT_CLIENTE), nuevo: k.contrato, cambios, avisos };
@@ -18160,17 +18240,16 @@ async function cambiarContratoCarga(idx){
   if(!accessToken){ alert('Conectate con Google primero para escribir en la planilla.'); return; }
   if(!contratos.length){ try{ await loadContratos(); }catch(e){} }
   try{ await cargarContratosCerrados(); }catch(e){}
-  const cands = contratosElegibles(row[COL.CUSTOMER]);
-  if(!cands.length){ showToast('No encontré contratos abiertos ni cerrados de ' + ((row[COL.CUSTOMER] || '').toString().trim() || 'este cliente') + '.', 'info'); return; }
+  const prods = productosParaContrato(row);
+  const cands = contratosElegibles(row[COL.CUSTOMER], prods);
+  if(!cands.length){ showToast(textoSinContratoDelProducto((row[COL.CUSTOMER] || '').toString().trim(), prods), 'info', 8000); return; }
   const actual = (row[COL.CONTRACT_CLIENTE] || '').toString().trim();
-  const prod = normTar((row[COL.PRODUCT] || '').toString()), pto = normTar((row[COL.PORT] || '').toString());
-  const compat = k => (!prod || contratoAdmiteProducto(k, prod)) && (!pto || !k.puertos.length || k.puertos.some(x => normTar(x) === pto));
-  const orden = ordenarElegibles(cands, compat, actual);
+  const orden = ordenarElegibles(cands, k => puertoAdmitido(k, row[COL.PORT]), actual);
   const usd = n => isNaN(n) ? '—' : 'USD ' + n.toLocaleString('es-AR', { maximumFractionDigits: 2 });
   const sugerido = orden.find(o => o.ok && !o.esActual) || orden.find(o => !o.esActual) || orden[0];
   const opciones = orden.map(o => '<option value="' + cands.indexOf(o.k) + '"' + (o === sugerido ? ' selected' : '') + '>'
     + escH((o.k.cerrado ? 'CERRADO · ' : '') + o.k.contrato + ' · ' + (o.k.producto || '—') + ' · ' + (o.k.puertoTxt || 'sin puerto') + ' · precio ' + usd(o.k.price) + (isNaN(o.k.flete) ? '' : ' + flete ' + usd(o.k.flete))
-      + (o.esActual ? ' (el actual)' : '') + (o.ok ? '' : ' ⚠ otro producto/puerto')) + '</option>').join('');
+      + (o.esActual ? ' (el actual)' : '') + (o.ok ? '' : ' ⚠ otro puerto')) + '</option>').join('');
   const cab = '<div style="margin-bottom:8px;"><b>' + escH((row[COL.CUSTOMER] || '').toString().trim() || '—') + '</b> · BL ' + escH((row[COL.BL] || '').toString().trim() || '—') + ' · fila ' + (row._sheetRow || '?')
     + '<br><span style="color:var(--text3);">Contrato actual:</span> <b>' + escH(actual || '(sin contrato)') + '</b></div>'
     + '<select id="cc-contrato-sel" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);font-size:13px;">' + opciones + '</select>';
@@ -18234,18 +18313,17 @@ function scGrupos(filas){
   const m = new Map(), t = (r, c) => (c >= 0 ? (r[c] || '') : '').toString().trim();
   filas.forEach(row => {
     const vieja = scVieja(row);
-    const clave = [vieja ? 1 : 0, normTar(t(row, COL.CUSTOMER)), normTar(t(row, COL.PRODUCT)), normTar(t(row, COL.PORT))].join('|');
-    if(!m.has(clave)) m.set(clave, { vieja, cliente: t(row, COL.CUSTOMER), producto: t(row, COL.PRODUCT), puerto: t(row, COL.PORT), items: [] });
+    const duda = enDudaNOP(row) ? 'en duda si es NOP' : enDudaVit(row) ? 'en duda si lleva vitaminas' : '';
+    const clave = [vieja ? 1 : 0, normTar(t(row, COL.CUSTOMER)), normTar(t(row, COL.PRODUCT)), normTar(t(row, COL.PORT)), duda].join('|');
+    if(!m.has(clave)) m.set(clave, { vieja, duda, prods: productosParaContrato(row), cliente: t(row, COL.CUSTOMER), producto: t(row, COL.PRODUCT), puerto: t(row, COL.PORT), items: [] });
     m.get(clave).items.push({ row, on: !vieja });
   });
   const G = [...m.values()].sort((a, b) => (a.vieja - b.vieja) || a.cliente.localeCompare(b.cliente));
   G.forEach(g => {
-    const prod = normTar(g.producto), pto = normTar(g.puerto);
-    const compat = k => (!prod || contratoAdmiteProducto(k, prod)) && (!pto || !k.puertos.length || k.puertos.some(x => normTar(x) === pto));
-    g.cands = ordenarElegibles(contratosElegibles(g.cliente), compat, '');
-    // Viene elegido solo cuando no hay dudas: un unico contrato del cliente, o un unico abierto que coincide. Si no, elige el usuario.
+    g.cands = ordenarElegibles(contratosElegibles(g.cliente, g.prods), k => puertoAdmitido(k, g.puerto), '');
+    // Viene elegido solo cuando no hay dudas: un unico contrato de ese producto, o un unico abierto que va a ese puerto. En duda, siempre elige el usuario.
     const ab = g.cands.filter(o => o.ok && !o.k.cerrado);
-    g.k = g.cands.length === 1 ? g.cands[0].k : ab.length === 1 ? ab[0].k : null;
+    g.k = g.duda ? null : g.cands.length === 1 ? g.cands[0].k : ab.length === 1 ? ab[0].k : null;
   });
   return G;
 }
@@ -18273,12 +18351,12 @@ function scHtml(){
   return '<div class="sc-detalle">' + _sc.grupos.map((g, gi) => {
     let sep = '';
     if(g.vieja && !viejas){ viejas = true; sep = '<div style="margin:14px 0 8px;color:var(--text3);">Viejas o ya cerradas (vienen destildadas)</div>'; }
-    return sep + '<div class="sc-g"><div class="sc-cab"><b>' + escH(g.cliente) + '</b><span>' + escH([g.producto || 'sin producto', g.puerto || 'sin puerto', g.items.length + (g.items.length === 1 ? ' carga' : ' cargas')].join(' · ')) + '</span></div>'
+    return sep + '<div class="sc-g"><div class="sc-cab"><b>' + escH(g.cliente) + '</b><span>' + escH([g.producto || 'sin producto', g.duda, g.puerto || 'sin puerto', g.items.length + (g.items.length === 1 ? ' carga' : ' cargas')].filter(Boolean).join(' · ')) + '</span></div>'
       + (g.cands.length
         ? '<select onchange="scElegir(' + gi + ',this.value)" aria-label="Contrato para ' + escH(g.cliente) + '"><option value="">Elegir contrato…</option>'
           + g.cands.map((o, i) => '<option value="' + i + '"' + (o.k === g.k ? ' selected' : '') + '>' + escH((o.k.cerrado ? 'CERRADO · ' : '') + o.k.contrato + ' · ' + (o.k.producto || '—') + ' · ' + (o.k.puertoTxt || 'sin puerto') + ' · ' + usd(o.k.price)
-            + (isNaN(o.k.flete) ? '' : ' + flete ' + usd(o.k.flete)) + (o.ok ? '' : ' ⚠ otro producto/puerto')) + '</option>').join('') + '</select>'
-        : '<div class="sc-av">⚠ ' + escH(g.cliente) + ' no tiene contratos abiertos ni cerrados. Cargalo primero en Contratos.</div>')
+            + (isNaN(o.k.flete) ? '' : ' + flete ' + usd(o.k.flete)) + (o.ok ? '' : ' ⚠ otro puerto')) + '</option>').join('') + '</select>'
+        : '<div class="sc-av">⚠ ' + escH(textoSinContratoDelProducto(g.cliente, g.prods)) + ' Cargalo primero en Contratos' + (contratosElegibles(g.cliente).length ? ', o si no estás seguro del producto marcá la carga en duda' : '') + '.</div>')
       + '<div id="sc-c-' + gi + '">' + scCuerpo(gi) + '</div></div>';
   }).join('') + '</div>';
 }
