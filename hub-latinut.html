@@ -422,6 +422,11 @@ body.tabla-full-on{overflow:hidden;}
 .mc-f input,.mc-f select{width:100%;font:inherit;padding:5px 8px;border:1px solid var(--border2);border-radius:6px;background:var(--bg2);color:var(--text);}
 .mc-info{font-size:12.5px;color:var(--text2);margin-top:8px;}
 .mc-aviso{font-size:12.5px;color:var(--warn);margin-top:5px;}
+.mc-deaviso .mc-f input:placeholder-shown{background:rgba(255,196,0,.16);border-color:rgba(200,140,0,.55);}
+.sol-cmp{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:10px 0;padding:10px 12px;border:1px solid var(--border2);border-radius:8px;background:var(--bg3);font-size:13px;}
+.sol-cmp label{display:flex;align-items:center;gap:8px;}
+.sol-cmp input{flex:none;margin:0;}
+.sol-cmp-n{font-size:12px;color:var(--text2);}
 .mc-alerta{font-size:13px;font-weight:600;color:var(--danger);background:rgba(185,51,42,.08);border:1px solid rgba(185,51,42,.3);border-radius:8px;padding:6px 10px;margin-top:8px;}
 .mc-contrato{margin-top:8px;}
 .mc-det{margin-top:8px;font-size:12px;color:var(--text3);}
@@ -3818,7 +3823,7 @@ async function loadData(){
       if(neg==='TOTAL'||neg==='TOTALES') return false;
       return !!(row[COL.NEGOCIO]||row[COL.PRODUCT]||row[COL.CUSTOMER]);
     });
-    allRowsAll = validRows; // todas, incluyendo cerradas — para pagos
+    window._filasDe = negocioActivo; allRowsAll = validRows; // todas, incluyendo cerradas — para pagos
     allRows = validRows.filter(row=>!isClosed(row)); // solo activas
     // El tarifario y los contratos van aparte: si alguno falla, las cargas tienen
     // que seguir andando igual.
@@ -3845,7 +3850,7 @@ async function loadData(){
     ]).then(() => { if(currentView === 'cargas' && !formularioAbierto()) renderCargas(); });
     cargarComentarios().then(() => { if(currentView === 'cargas' && cargasVista === 'tabla') comPintar(); notasRefrescar(); }).catch(e => console.warn('comentarios:', e));
     cargarDocumentos().then(() => { updateBadges(); docsPintarTabla(); if(currentView === 'documentos' && !formularioAbierto()) renderDocumentos();
-      if((currentView === 'alertas' || currentView === 'hoy') && !formularioAbierto()) renderView(currentView); }).catch(e => console.warn('documentos:', e));
+      if((currentView === 'alertas' || currentView === 'hoy') && !formularioAbierto()) renderView(currentView); return solRefrescar(); }).catch(e => console.warn('documentos:', e));
   }catch(e){hideProgress();setSheetStatus('err','Error de conexión');console.error(e);}
 }
 
@@ -6737,7 +6742,7 @@ function hoyGrupos(){
   const alerts = getAlerts();
   const pend = (typeof _mc !== 'undefined' && _mc) ? (_mc.pendientes || 0) : 0;
   const pos = hoyPospuestos();
-  const key = _alertsKey + '|' + pend + '|' + JSON.stringify(pos) + '|' + _lbm.version;
+  const key = _alertsKey + '|' + pend + '|' + JSON.stringify(pos) + '|' + _lbm.version + '|' + [negocioActivo, _docs.length, _ac.filas.length, _mc.cards.length].join(',');
   if(_hoyCache && _hoyKey === key) return _hoyCache;
   const esc = escaparHtml, v = (r, c) => String((r || {})[c] || '').trim();
   const neg = negocioActivo === 'buzaram' ? 'buzaram' : 'axt';
@@ -6756,6 +6761,7 @@ function hoyGrupos(){
     items: deTipo('liberacion_urgente', 'eta_vencido').map(a => itemDeFila(a, fwdP)),
     nota: 'Sale un borrador por forwarder, con los contactos de CONTACTOS.',
     acciones: [{ label: n => 'Pedir la liberación (' + n + ')', fn: liberar }] });
+  const sol = solGrupoHoy(); if(sol) add(sol);
   const noReclamar = cobNoReclamar();
   const cobros = deTipo('cobro_urgente').filter(a => { const r = filaPorIdx(a.rowIdx) || {}, dr = cobroDiasDesdeReclamo(r); return !noReclamar.has(r._sheetRow) && (dr === null || dr >= COBRO_DIAS_ENTRE_RECLAMOS); })
     .map(a => { const r = filaPorIdx(a.rowIdx) || {}, d = daysFrom(r[getCobroCol()]), nr = cobroReclamosPrevios(r);
@@ -6922,7 +6928,7 @@ function renderHoy(){
       (g.acciones || []).forEach((a, ai) => {
         const items = sel.filter(a.filtro || (() => true));
         const dis = !a.sinSel && !items.length;
-        h += '<button class="btn' + (ai === 0 || a.filtro ? ' primary' : '') + '"' + (dis ? ' disabled' : '') + ' onclick="hoyHacer(' + gi + ',' + ai + ')">' + esc(a.label(items.length)) + '</button>';
+        h += '<button class="btn' + ((ai === 0 || a.filtro) && !a.secundario ? ' primary' : '') + '"' + (dis ? ' disabled' : '') + ' onclick="hoyHacer(' + gi + ',' + ai + ')">' + esc(a.label(items.length, items)) + '</button>';
       });
       h += '<button class="btn" onclick="hoyManana(' + gi + ')" title="Lo saca de la lista hasta mañana (solo en este navegador)">Mañana</button></div></div></div>';
     });
@@ -14280,6 +14286,8 @@ async function sendDraft(){
 // Qué cambió en cada actualización, en palabras de todos los días. REGLA: cada vez que se publica el hub (o cambia algo que n8n hace solo)
 // se suma una línea ARRIBA, con el n siguiente. Solo lo que ya está publicado. El detalle técnico de n8n sigue en N8N_CAMBIOS.
 const NOVEDADES = [
+  { n:52, fecha:'28/12/2026', area:'Documentos', txt:'Los avisos de carga de Argen ya no se toman por shipping ni por aviso de salida.' },
+  { n:51, fecha:'28/12/2026', area:'Cargas', txt:'Si llega el aviso de carga de un lote y nunca la solicitud de exportación, aparece en Para hacer hoy. Desde ahí la pedís en un solo borrador o preparás la carga con los datos del aviso. Si la solicitud llega después, el hub la compara con la fila en vez de duplicarla.' },
   { n:50, fecha:'23/12/2026', area:'Documentos', txt:'Dimipro: si un documento quedó en la carpeta de otro contrato del mismo cliente y lote, se comparte igual y te avisa que el lote tiene dos carpetas.' },
   { n:49, fecha:'23/12/2026', area:'Cargas', txt:'Las cargas que llegan por mail ya traen el forwarder: Pluscargo o Transcargo. Si es Transcargo, elegís Done Deal o Done Deal FS en un desplegable, al guardar la carga o después con doble clic en la celda "proveedor" de la tabla.' },
   { n:48, fecha:'23/12/2026', area:'Automático', txt:'Los BL que Pluscargo contesta directo a una persona, sin pasar por operaciones@, también se guardan solos en la carga.' },
@@ -14494,7 +14502,7 @@ const HOJA_DOCUMENTOS = 'DOCUMENTOS';
 let _docs = [], _docsListo = false, _docsError = '', _docsCargando = false;
 let _docsFiltro = 'faltantes', _docsBusca = '', _docsAsignar = -1, _docsBuscaCarga = '';
 const DOC_TIPOS = { bl: 'BL', fc_proveedor: 'FC proveedor', fc_axt: 'FC AXT', fc_axt_serv: 'FC servicios', fc_buzaram: 'FC Buzaram', fc_buzaram_serv: 'FC servicios', nota_credito: 'Nota de crédito', packing: 'Packing list', origen: 'Origen',
-  fito: 'Fito', isf: 'ISF', jla: 'Análisis JLA', non_gmo: 'Non GMO', seguro: 'Seguro', shipping: 'Shipping advice', aviso_salida: 'Aviso de salida', proforma: 'Proforma', planilla: 'Planilla despachante' };
+  fito: 'Fito', isf: 'ISF', jla: 'Análisis JLA', non_gmo: 'Non GMO', seguro: 'Seguro', shipping: 'Shipping advice', aviso_salida: 'Aviso de salida', aviso_carga: 'Aviso de carga', proforma: 'Proforma', planilla: 'Planilla despachante' };
 const DOC_PUERTOS_EEUU = ['norfolk', 'new york', 'newark', 'savannah', 'charleston', 'baltimore', 'philadelphia', 'boston', 'miami', 'port everglades', 'jacksonville',
   'houston', 'new orleans', 'los angeles', 'long beach', 'oakland', 'seattle', 'tacoma', 'usa', 'estados unidos'];
 const DOC_PUERTOS_ITALIA = ['livorno', 'leghorn', 'genova', 'genoa', 'la spezia', 'spezia', 'salerno', 'napoli', 'naples', 'venezia', 'venice', 'trieste', 'ravenna',
@@ -14506,12 +14514,14 @@ function docTextoDeNegocio(n){ return n === 'buzaram' ? 'Buzaram' : 'AXT'; }
 function docDeFila(f, rn){
   let extra = {};
   try { extra = f[16] ? JSON.parse(f[16]) : {}; } catch(e){ extra = {}; }
+  // Avisos de carga anotados antes del 28/12/2026 como shipping, aviso de salida u otro: el nombre manda, salvo que alguien lo haya indicado a mano
+  const tipo = esAvisoDeCarga(f[8]) && ['', 'otro', 'shipping', 'aviso_salida'].indexOf(String(f[6] || '')) >= 0 && !/a mano/.test(String(f[13] || '')) ? 'aviso_carga' : (f[6] || '');
   // Draft o final: lo que anotó n8n; si no anotó nada (documentos de antes, o anotados sin leerlos), lo que dice el nombre del archivo
   // (mismas reglas que n8n: "...-SOL.pdf" es la solicitud del fito = draft). Las facturas no se marcan.
   const vNom = extra.version === 'draft' || extra.version === 'final' || /^(fc_|proforma|nota_credito)/.test(String(f[6] || '')) ? null : versionDoc(f[6], f[8]);
   return { clave: f[0] || '', fechaMail: f[1] || '', procesado: f[2] || '', negocio: docNegocioDeTexto(f[3]),
     filas: String(f[4] || '').split(/[^0-9]+/).map(Number).filter(n => n > 0),
-    lotes: f[5] || '', tipo: f[6] || '', numero: f[7] || '', nombre: f[8] || '', remitente: f[9] || '', asunto: f[10] || '',
+    lotes: f[5] || '', tipo, numero: f[7] || '', nombre: f[8] || '', remitente: f[9] || '', asunto: f[10] || '',
     estado: String(f[11] || '').trim().toLowerCase(), detalle: f[12] || '', via: f[13] || '', anotado: f[14] || '', drive: f[15] || '',
     servicios: !!extra.servicios, controles: Array.isArray(extra.controles) ? extra.controles : [],
     version: extra.version === 'draft' || extra.version === 'final' ? extra.version : (vNom && vNom.v) || '', versionPor: String(extra.versionPor || (vNom && vNom.por) || ''),
@@ -15620,7 +15630,7 @@ const carpDocsDe = archivos => [].concat(...archivos.map(a => carpDocsArchivo(a)
   carpVerDe(a, d).v ? { v: carpVerDe(a, d).v, vp: carpVerDe(a, d).por } : {}))));
 // La version de un documento del archivo: la suya (si la IA la dijo para ese documento) o la del archivo
 function carpVerDe(a, d){ return d && (d.version === 'draft' || d.version === 'final') ? { v: d.version, por: d.versionPor || '' } : { v: a.version || '', por: a.versionPor || '' }; }
-function carpDocsLeer(txt){ try{ const v = JSON.parse(txt || ''); return Array.isArray(v) ? v : null; }catch(e){ return null; } }
+function carpDocsLeer(txt){ try{ const v = JSON.parse(txt || ''); return Array.isArray(v) ? v.map(x => x && esAvisoDeCarga(x.a) && ['shipping', 'aviso_salida', 'otro'].indexOf(x.k) >= 0 ? Object.assign({}, x, { k: 'aviso_carga' }) : x) : null; }catch(e){ return null; } }
 // La última lectura a mano de la carpeta de esta carga (null si nunca se leyó con el hub nuevo, o si la fila ya tiene otro lote)
 function carpLecturaDe(row){
   if(!_carp.listo) return null;
@@ -15634,6 +15644,7 @@ let _carp = { listo: false, cargando: false, reg: [], auto: null, res: null };
 const carpClave = (neg, fila) => neg + ':' + fila;
 function carpTipoPorNombre(nombre, negocio){
   const n = String(nombre || '').toUpperCase(), s = n.replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if(esAvisoDeCarga(nombre)) return 'aviso_carga';   // aviso interno de Argen (la IA lo tomaba por shipping o aviso de salida)
   if(s.indexOf('BILL OF LADING') >= 0 || s.indexOf('HOUSE BILL') >= 0 || s.indexOf('B/L') >= 0 || /^BL\s/.test(s) || /(^|\s)\d{9}_CERTIFIEDTRUECOPY/.test(n)) return 'bl';
   if(/^INVOICE\s*\d+/.test(n) && negocio === 'axt') return 'fc_axt';
   if(/^FAC/.test(n) || /COMPTIPO/.test(n) || /^\d{1,2}-\d{3,5}(\s*\(\d+\))?\.PDF$/.test(n)) return 'fc_proveedor';
@@ -15872,7 +15883,7 @@ function carpConAnotado(a){
     conV && !a.version ? { version: conV.version, versionPor: conV.versionPor || '' } : {});
 }
 // Tipos que se pueden elegir a mano o que puede contestar la IA, según el negocio (la factura al cliente es de AXT o de Buzaram, nunca de los dos)
-const carpTiposDe = neg => ['bl', 'fc_proveedor', neg === 'buzaram' ? 'fc_buzaram' : 'fc_axt', neg === 'buzaram' ? 'fc_buzaram_serv' : 'fc_axt_serv', 'packing', 'origen', 'fito', 'isf', 'jla', 'non_gmo', 'seguro', 'shipping', 'aviso_salida', 'proforma', 'planilla']
+const carpTiposDe = neg => ['bl', 'fc_proveedor', neg === 'buzaram' ? 'fc_buzaram' : 'fc_axt', neg === 'buzaram' ? 'fc_buzaram_serv' : 'fc_axt_serv', 'packing', 'origen', 'fito', 'isf', 'jla', 'non_gmo', 'seguro', 'shipping', 'aviso_salida', 'aviso_carga', 'proforma', 'planilla']
   .concat([...new Set(docsCliReglas().filter(r => r.neg === neg && /^x_/.test(r.k)).map(r => r.k))]);   // los documentos nuevos de "Documentos por cliente"
 function carpPintar(){
   const res = _carp.res; if(!res) return;
@@ -18540,6 +18551,7 @@ async function mcBuscarMensajes(){
         if(!t && /^\s*(re|rv|fw|fwd|reenv)\s*:/i.test(asunto)){
           const limpio = asunto.replace(/^(\s*(re|rv|fw|fwd|reenv)\s*:\s*)+/i, '');
           if(mcTipoDeAsunto(limpio) === tipo && await mcEsPrimeroDeSuCadena(m)) t = tipo;
+          else if(tipo === 'argen' && esRespuestaAReclamo(asunto)) t = tipo;   // Argen contesta nuestro pedido con la solicitud adjunta
         }
         if(t !== tipo) continue;
         if(tipo === 'argen' && !esSolicitudDeArgen(de)) continue;
@@ -18822,6 +18834,7 @@ async function mcRegistrar(clave, estado, negocio, fila, asunto, detalle){
 }
 // Cuando no queda ninguna tarjeta pendiente de un mail, se marca el mail entero para no volver a leerlo.
 async function mcCerrarMailSiCorresponde(msgId, asunto){
+  if(_mc.cards.some(c => c.aviso && c.mail.id === msgId)) return;   // el mail de un aviso de carga no es una solicitud: no se cierra
   if(mcProcesado(msgId + '|*')) return;
   const quedan = _mc.cards.some(c => c.mail.id === msgId && !mcProcesado(c.clave));
   if(!quedan) await mcRegistrar(msgId + '|*', 'completo', '', '', asunto, '');
@@ -18843,7 +18856,7 @@ function mcResumenHilo(threadId){
 function mcChipsHtml(c){
   const it = c.item;
   const cli = it.customer ? '<span class="mc-chip cli">' + escH(it.customer) + '</span>' : '<span class="mc-chip falta">Sin cliente</span>';
-  return '<div class="mc-chips">' + cli + mcResumenPartes(c).map(x => '<span class="mc-chip">' + escH(x) + '</span>').join('') + (it.estado === 'ok' ? '' : mcIdChip(c)) + (c.auto && it.estado !== 'ok' ? mcAutoChip(c) : '') + '</div>';
+  return '<div class="mc-chips">' + (c.aviso ? '<span class="mc-chip aviso">preparada con el aviso, sin solicitud</span>' : '') + cli + mcResumenPartes(c).map(x => '<span class="mc-chip">' + escH(x) + '</span>').join('') + (it.estado === 'ok' ? '' : mcIdChip(c)) + (c.auto && it.estado !== 'ok' ? mcAutoChip(c) : '') + '</div>';
 }
 // Una cadena (hilo de Gmail) marcada "lista" ya no se lee: ni sus mails ni los que lleguen despues en la misma cadena. Se anota en la misma pestaña
 // MAILS_CARGA con la clave "hilo|<id de la cadena>" y estado "lista" (o "reabierta" si se vuelve a abrir: la ultima fila manda).
@@ -18859,6 +18872,7 @@ async function mcMarcarHiloLista(threadId, asunto, detalle){
 // no dependen de esto: se buscan por booking, ver mcBuscarLotesPendientes.)
 async function mcCerrarHiloSiCorresponde(mail){
   if(!mail || !mail.threadId || mcHiloListo(mail.threadId)) return;
+  if(mail.tipo === 'aviso' || esRespuestaAReclamo(mail.asunto)) return;   // en esa cadena todavía pueden llegar otras solicitudes
   const quedan = _mc.cards.some(c => c.mail.threadId === mail.threadId && !mcProcesado(c.clave));
   if(!quedan) await mcMarcarHiloLista(mail.threadId, mail.asunto, [mcResumenHilo(mail.threadId), '(al guardar la última carga)'].filter(Boolean).join(' '));
 }
@@ -18881,7 +18895,7 @@ async function mcMarcarLista(k){
 // "Ya cargué todo esto a mano": marca como listas todas las cadenas que hoy tienen cargas pendientes en la bandeja.
 async function mcMarcarTodoLista(){
   const hilos = new Map();
-  _mc.cards.filter(c => c.item.estado !== 'ok' && c.mail.threadId).forEach(c => { if(!hilos.has(c.mail.threadId)) hilos.set(c.mail.threadId, c.mail.asunto); });
+  _mc.cards.filter(c => c.item.estado !== 'ok' && c.mail.threadId && !c.aviso).forEach(c => { if(!hilos.has(c.mail.threadId)) hilos.set(c.mail.threadId, c.mail.asunto); });
   if(!hilos.size) return;
   const ok = await showConfirm('Marcar todo lo pendiente como listo', 'Se marcan como listas ' + hilos.size + ' cadena' + (hilos.size === 1 ? '' : 's') + ' de mails y el hub deja de leerlas (para vos y para el equipo). No se escribe nada en la planilla de cargas.',
     { icono: '✅', okLabel: 'Marcar todas como listas', detalle: [...hilos.values()].map(a => '<div>• ' + escH(a) + '</div>').join('') });
@@ -19421,6 +19435,7 @@ function mcPlanillasArgen(full){
 }
 async function mcTarjetasDeMensaje(m){
   const props = acPropuestasDeMensaje(m);
+  if(!props.length && esRespuestaAReclamo(m.asunto) && !acTieneFilas(m) && !mcPlanillasArgen(mcMensaje(await gmailJson('messages/' + m.id + '?format=full'))).length) return [];   // "ahora la mando"
   if(!props.length) return acTieneFilas(m) ? [] : await mcArmarTarjetas(m);
   if(m.tipo === 'argen'){
     const full = mcMensaje(await gmailJson('messages/' + m.id + '?format=full'));
@@ -19521,7 +19536,7 @@ async function mcCargarTodo(){
       }
     };
     await Promise.all([trabajar(), trabajar(), trabajar()]);
-    _mc.cards = _mc.cards.filter(c => c.item.estado === 'ok' || (!mcProcesado(c.clave) && !mcHiloListo(c.mail.threadId)));
+    _mc.cards = _mc.cards.filter(c => c.item.estado === 'ok' || (!mcProcesado(c.clave) && (c.aviso || !mcHiloListo(c.mail.threadId))));
     _mc.cards.forEach(c => { if(c.item.estado !== 'ok'){ const d = mcPosibleDuplicado(c); c.duplicado = d; } });
     _mc.pendientes = _mc.cards.filter(c => c.item.estado !== 'ok' && !c.noCargable).length;
   }catch(e){ console.warn('Bandeja:', e); _mc.errores.push(e.message); }
@@ -19577,7 +19592,8 @@ async function mcRefrescarBadge(){
     if(!(await mcCargarRegistro())) return;
     const msgs = await mcBuscarMensajes();
     await mcResolverHilos(msgs);
-    _mc.pendientes = msgs.filter(m => !mcProcesado(m.id + '|*') && !mcHiloListo(m.threadId) && !mcRegDeMensaje(m.id).some(([resto, v]) => v.estado !== 'reabierta')).length;
+    _mc.pendientes = msgs.filter(m => !mcProcesado(m.id + '|*') && !mcHiloListo(m.threadId) && !mcRegDeMensaje(m.id).some(([resto, v]) => v.estado !== 'reabierta') && (!esRespuestaAReclamo(m.asunto) || acPropuestasDeMensaje(m).length)).length
+      + _mc.cards.filter(c => c.aviso && c.item.estado !== 'ok').length;
     mcBadge();
   }catch(e){ console.warn('Badge mails:', e); }
 }
@@ -19720,6 +19736,7 @@ async function mcCompletarLotes(idx){
 
 // ── Pantalla ──
 function mcArmarLote(){
+  solArmar();
   // El cliente se sugiere con la lista del negocio que esta abierto (cada negocio tiene sus clientes), una sola vez por negocio.
   _mc.cards.forEach(c => {
     if(c.negocio !== negocioActivo || c.noCargable || c.item.estado === 'ok' || c.autoCli === negocioActivo) return;
@@ -19891,7 +19908,7 @@ function mcTarjetaHtml(c, i){
   if(c.motivoNegocio) info.push(escH(c.motivoNegocio));
   const avisos = (c.avisos || []).concat(c.duplicado ? [c.duplicado] : []);
   const lotesCal = c.lotesCalidad.length ? '<div class="mc-info">Lotes de Calidad: ' + c.lotesCalidad.map(l => escH(l.lote) + ' (' + escH(l.codigo) + ', vence ' + escH(l.vencimiento) + (isNaN(l.netoKg) ? '' : ', neto ' + l.netoKg.toLocaleString('es-AR') + ' kg') + ')').join(' · ') + '</div>' : '';
-  return '<div class="mc-card' + (hecho ? ' mc-hecha' : '') + '" id="mc-card-' + i + '">'
+  return '<div class="mc-card' + (hecho ? ' mc-hecha' : '') + (c.aviso ? ' mc-deaviso' : '') + '" id="mc-card-' + i + '">'
     + '<div class="mc-top"><label class="mc-inc"><input type="checkbox" id="lt-' + i + '-incluir" ' + (it.incluir ? 'checked' : '') + dis + ' onchange="loteCambio(' + i + ')"></label>'
     + '<span class="mc-tit">' + escH(c.tipo === 'argen' ? 'Argen Peanuts' : 'Nutrin') + ' · ' + escH(d0.lots && c.tipo === 'argen' ? d0.lots : (c.hints.planilla ? 'planilla ' + c.hints.planilla : it.archivo)) + '</span>'
     + (hecho ? '<span class="lt-ok">✓ Fila ' + it.fila + '</span>' : '') + '<span class="mc-mail">' + escH(c.mail.asunto) + '</span>' + mcChipsHtml(c) + '</div>'
@@ -19919,7 +19936,7 @@ function mcTarjetaHtml(c, i){
     + (info.length ? '<div class="mc-info">' + info.join(' · ') + '</div>' : '') + lotesCal
     + avisos.map(a => '<div class="mc-aviso">⚠ ' + escH(a) + '</div>').join('')
     + '<details class="mc-det"><summary>Qué leyó la IA</summary><pre>' + escH(JSON.stringify({ planilla: d0, desdeElMail: c.ia }, null, 1)) + '</pre></details>'
-    + (hecho ? '' : '<div class="mc-acc"><a class="btn" target="_blank" rel="noopener" href="https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(c.mail.id) + '">Ver el mail</a><button class="btn" onclick="mcMarcarLista(' + _mc.cards.indexOf(c) + ')" title="Ya tengo todo de esta cadena: el hub no la vuelve a leer">✓ Ya tengo todo (lista)</button><button class="btn" onclick="mcIgnorar(' + _mc.cards.indexOf(c) + ')">Ignorar</button></div>')
+    + (hecho ? '' : '<div class="mc-acc"><a class="btn" target="_blank" rel="noopener" href="https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(c.mail.id) + '">Ver el mail</a>' + (c.aviso ? '<button class="btn" onclick="solDescartar(' + _mc.cards.indexOf(c) + ')">Descartar</button></div>' : '<button class="btn" onclick="mcMarcarLista(' + _mc.cards.indexOf(c) + ')" title="Ya tengo todo de esta cadena: el hub no la vuelve a leer">✓ Ya tengo todo (lista)</button><button class="btn" onclick="mcIgnorar(' + _mc.cards.indexOf(c) + ')">Ignorar</button></div>'))
     + '</div>';
 }
 // Lo que pasó con los lotes y pesos de Calidad: completar los "A DEFINIR" y verificar lo ya cargado. Va arriba, bajo el banner.
@@ -20043,7 +20060,7 @@ function renderBandeja(){
         + _mc.errores.map(e => '<div class="mc-aviso">⚠ ' + escH(e) + '</div>').join(''));
   if(_mc.hist){ cont.innerHTML = h + '</div>'; return; }   // en Históricas no van las cargas pendientes ni "Guardar cargas"
   if(!_mc.cargando && _mc.ultima && !act.length && !otros.length && !sinNeg.length && !aparte.length) h += '<div class="mc-vacio-e"><span class="mc-vacio-ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="3"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg></span><div class="mc-vacio-t">No hay mails de carga pendientes</div><div class="mc-vacio-s">Cuando detectemos nuevas cargas, aparecerán aquí para que puedas revisarlas.</div></div>';
-  h += act.map(c => mcTarjetaHtml(c, _lote.items.indexOf(c.item))).join('');
+  h += act.map(c => solVestir(c, mcTarjetaHtml(c, _lote.items.indexOf(c.item)))).join('');
   if(sinNeg.length) h += '<div class="mc-bloque"><b>Elegí a qué negocio va</b> (' + sinNeg.length + ')'
     + sinNeg.map(c => mcNegHtml(c, ' <button class="btn" onclick="mcCambiarNegocio(' + _mc.cards.indexOf(c) + ',\'axt\')">AXT</button> <button class="btn" onclick="mcCambiarNegocio(' + _mc.cards.indexOf(c) + ',\'buzaram\')">Buzaram</button>')).join('')
     + '<div class="mc-src">Se compara con ' + escH(mcComparaCon()) + '.</div></div>';
@@ -20063,7 +20080,7 @@ function renderBandeja(){
 }
 async function mcRefrescar(){
   _mc.hist = false;   // al buscar mails se vuelve a Pendientes, que es donde aparecen
-  _mc.vistos = new Set(); _mc.cards = _mc.cards.filter(c => c.item.estado === 'ok');
+  _mc.vistos = new Set(); _mc.cards = _mc.cards.filter(c => c.item.estado === 'ok' || c.aviso);
   _mc.ultima = 0; _mc.lotes = [];
   renderBandeja();
   await mcCargarTodo();   // al terminar de buscar mails corre sola la verificacion con Calidad
@@ -20109,18 +20126,263 @@ async function bandejaGuardar(){
 // Lo que pasa despues de escribir cada carga: se anota en el registro, en el LOG y en una nota de la carga (de que mail salio).
 async function bandejaTrasGuardar(it, fila, d){
   await mcRegistrar(it.clave, 'cargada', negocioActivo, fila, it.mail.asunto, [d.booking ? 'Booking ' + d.booking : '', d.lots ? 'Lotes ' + d.lots : '', d.tns ? d.tns + ' tn' : '', d.customer || ''].filter(Boolean).join(' · '));
-  await appendLog({ fc: '', fcServ: '', bl: (d.bl || '').trim(), customer: d.customer, accion: 'carga desde mail', detalle: 'fila ' + fila + ' - ' + (it.mail.tipo === 'argen' ? 'Argen' : 'Nutrin') + ' - ' + it.mail.asunto });
+  await appendLog({ fc: '', fcServ: '', bl: (d.bl || '').trim(), customer: d.customer, accion: 'carga desde mail', detalle: 'fila ' + fila + ' - ' + (it.mail.tipo === 'argen' ? 'Argen' : it.mail.tipo === 'aviso' ? 'Argen (con el aviso de carga, sin solicitud)' : 'Nutrin') + ' - ' + it.mail.asunto });
   if(_comListo){
     const quien = comNombre(comYo());
     const nid = comNuevoId();
     await comAgregar({ id: nid, fecha: comAhora(), autor: comYo(), negocio: comNegocio(), fila: String(fila), columna: NOTA_COL, ancla: d.booking || d.lots || '',
-      texto: 'Cargada desde el mail "' + it.mail.asunto + '" por ' + quien + '.', hilo: nid, estado: 'abierto', resueltoPor: '' }).catch(() => {});
+      texto: (it.mail.tipo === 'aviso' ? 'Cargada con el aviso de carga, sin la solicitud de exportación. Mail "' : 'Cargada desde el mail "') + it.mail.asunto + '" por ' + quien + '.', hilo: nid, estado: 'abierto', resueltoPor: '' }).catch(() => {});
   }
   await mcCerrarMailSiCorresponde(it.mail.id, it.mail.asunto);
   await mcCerrarHiloSiCorresponde(it.mail);
   try{ await acResolver(_mc.cards.find(x => x.item === it), 'aprobada', { fila, negocio: negocioActivo, detalle: [d.booking ? 'Booking ' + d.booking : '', d.tns ? d.tns + ' tn' : '', d.customer || ''].filter(Boolean).join(' · ') }); }catch(e){ console.warn('AUTO_CARGAS:', e); }
   _mc.pendientes = _mc.cards.filter(x => x.item.estado !== 'ok' && !x.noCargable).length; mcBadge();
 }
+// ─── SOLICITUDES DE EXPORTACIÓN QUE FALTAN ───────────────────────────────────
+// Argen manda primero la SOLICITUD DE EXPORTACIÓN (de ahí sale la carga) y después el AVISO DE CARGA. El 23/12/2026 llegaron siete avisos sin
+// ninguna solicitud. Si hay aviso y el lote no está en la planilla ni preparado desde una solicitud, falta la solicitud (maqueta
+// docs/maquetas/solicitudes-que-faltan.html). Los avisos los anota n8n en DOCUMENTOS (tipo aviso_carga, datos en Extra); acá no se escribe nada en las cargas.
+// Negocio: señal fija ("AXT SOLUTIONS" en el nombre, o lo manda Argen). Si no alcanza, no se decide: se muestra aparte, sin botones que hagan algo.
+const SOL_DIAS = 21, SOL_ESPERA = 2;   // avisos de los últimos 21 días; un pedido vale 2 días antes de poder repetirlo
+const SOL_ACCION = 'pedido de solicitud de exportación';
+const esAvisoDeCarga = n => /AVISO[\s_-]+DE[\s_-]+CARGA/i.test(String(n || ''));
+const esRespuestaAReclamo = a => /^\s*(?:(?:re|rv|fw|fwd|reenv)\s*:\s*)+solicitud de exportaci[oó]n pendiente/i.test(String(a || ''));
+const solLotes = t => [...new Set((String(t || '').toUpperCase().match(/(?<![A-Z0-9])[A-Z0-9]{2,5}-(?:\d{6}-AP|\d{4})(?![0-9])/g) || []).filter(l => /[A-Z]/.test(l.split('-')[0])))];
+const solIso = f => { const m = String(f || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; };
+function solNegocio(d){
+  if(/BUZARAM/i.test(d.nombre + ' ' + d.asunto)) return '';   // nombra a Buzaram: no se decide solo
+  if(/AXT\s*SOLUTIONS/i.test(d.nombre)) return 'axt';
+  if(!esSolicitudDeArgen(d.remitente)) return '';
+  const av = (d._extra || {}).aviso || {};
+  // Desde una casilla de Nutrin tiene que constar que es de Argen: el membrete del aviso o un lote "-AP"
+  if(!/argenpeanuts\.com\.ar/i.test(d.remitente) && !av.argen && !/-AP\b/i.test(d.lotes)) return '';
+  return negocioDeArgen(d.remitente, (av.items || []).map(x => x.producto).join(' '));
+}
+// ¿El lote ya está en la planilla? También vale el número suelto ("TOS0-0409/0411") y, si la fila no tiene lote todavía, el booking del aviso.
+function solEnFila(lote, booking, lots, bk){
+  const t = String(lots || '').toUpperCase(), i = lote.indexOf('-');
+  if(t.indexOf(lote) >= 0) return true;
+  if(t.indexOf(lote.slice(0, i + 1)) >= 0 && t.split(/[^A-Z0-9]+/).indexOf(lote.slice(i + 1).replace(/-AP$/, '')) >= 0) return true;
+  return !!booking && !solLotes(t).length && String(bk || '').trim().toUpperCase() === booking.toUpperCase();
+}
+function solPedido(lote){
+  if(typeof logRows === 'undefined') return null;
+  const fuente = getLogFuente();
+  for(let i = logRows.length - 1; i >= 0; i--){
+    const f = logRows[i] || [];
+    if(String(f[7] || '') === SOL_ACCION && normalizarFuente(f[2]) === fuente && String(f[8] || '').indexOf('lote ' + lote + ':') === 0){
+      const d = parseDate(f[0]), h = new Date(); h.setHours(0, 0, 0, 0);
+      const dias = d ? Math.round((h.getTime() - d.getTime()) / 864e5) : 99;
+      return { dias, txt: dias === 0 ? 'pedida hoy ' + String(f[1] || '') : 'pedida el ' + hoyFecha(f[0]) };
+    }
+  }
+  return null;
+}
+// Los lotes con aviso y sin solicitud del negocio abierto: [{ lote, d, item, neg, num, consol, booking, pedido, preparada }]
+function solFaltantes(){
+  // Sin las tres listas (documentos, cargas preparadas y planilla de ESTE negocio) no se opina: saldrían alarmas falsas
+  if(!_docsListo || _ac.existe === null || !allRowsAll.length || (window._filasDe && window._filasDe !== negocioActivo)) return [];
+  const desde = Date.now() - SOL_DIAS * 864e5, por = new Map();
+  _docs.forEach(d => {
+    if(d.tipo !== 'aviso_carga' || !/^mid:/.test(d.clave) || ['descartado', 'resuelto'].indexOf(d.estado) >= 0) return;
+    const ms = Date.parse(String(d.fechaMail).replace(' ', 'T') + 'Z'); if(!(ms >= desde)) return;
+    const neg = solNegocio(d); if(neg && neg !== negocioActivo) return;
+    if(!neg && !mcOtrasVigentes()) return;                         // sin negocio claro: solo si se pudo mirar también la otra planilla
+    const av = (d._extra || {}).aviso || null, lotes = solLotes(d.lotes);
+    lotes.forEach(lote => {
+      const prev = por.get(lote);
+      if(prev && ((prev.av && !av) || (!!prev.av === !!av && prev.ms >= ms))) return;   // el mismo aviso se reenvía en las respuestas: manda el que trae datos y, si no, el último
+      const nro = (av && av.numero) || (String(d.nombre).match(/CARGA\s*N\W{0,3}(\d{1,4})/i) || [])[1] || '';
+      por.set(lote, { lote, d, av, ms, neg, num: nro, item: ((av && av.items) || []).find(x => x.lote === lote) || null, consol: solIso(av && av.consol), booking: av && lotes.length === 1 ? av.booking || '' : '' });
+    });
+  });
+  if(!por.size) return [];
+  const conSol = new Set();
+  _ac.filas.forEach(f => { solLotes(((f.propuesta || {}).data || {}).lots).concat(solLotes((f.final || {}).lots)).forEach(l => conSol.add(l)); });
+  _mc.cards.forEach(c => { if(!c.aviso) solLotes(((c.item.data || {}).lots || '') + ' ' + ((c.item.edit || {}).lots || '')).forEach(l => conSol.add(l)); });
+  const filas = allRowsAll.map(r => [r[COL.LOTS], r[COL.BOOKING]]).concat(mcOtrasVigentes() ? _mc.otras.filas.map(x => [x.lots, x.booking]) : []);
+  return [...por.values()].filter(x => !conSol.has(x.lote) && !filas.some(f => solEnFila(x.lote, x.booking, f[0], f[1])))
+    .map(x => Object.assign(x, { pedido: solPedido(x.lote), preparada: _mc.cards.some(c => c.aviso && c.item.estado !== 'ok' && c.avisoLotes.indexOf(x.lote) >= 0) }))
+    .sort((a, b) => a.lote.localeCompare(b.lote));
+}
+function solConsolTxt(iso){
+  if(!iso) return '';
+  const h = new Date(); h.setHours(0, 0, 0, 0);
+  const n = Math.round((new Date(iso + 'T00:00:00').getTime() - h.getTime()) / 864e5);
+  return n === 0 ? 'carga hoy' : n === 1 ? 'carga mañana' : n > 0 ? 'carga en ' + n + ' días' : n === -1 ? 'cargó ayer' : 'cargó hace ' + Math.abs(n) + ' días';
+}
+function solGrupoHoy(){
+  const falt = solFaltantes(), gr = new Map();
+  if(!falt.length) return null;
+  falt.forEach(x => {
+    const k = [x.neg, x.lote.split('-')[0], x.item ? x.item.tns + x.item.envase : '', x.consol, x.pedido ? x.pedido.txt : '', x.preparada].join('|');
+    if(!gr.has(k)) gr.set(k, []);
+    gr.get(k).push(x);
+  });
+  const items = [...gr.values()].map(l => {
+    const a = l[0], nums = [...new Set(l.map(x => x.num).filter(Boolean))], tn = a.item ? String(a.item.tns).replace('.', ',') + ' tn' + (l.length > 1 ? ' cada uno' : '') : '';
+    const it = { key: 'sol:' + l.map(x => x.lote).join(','), hojas: [], sol: l, neg: a.neg,
+      q: escaparHtml(l.map(x => x.lote).join(', ')),
+      p: escaparHtml([a.item ? a.item.producto : detectProduct(a.lote, ''), tn, a.item ? a.item.envase.toLowerCase() : '', nums.length ? 'aviso' + (nums.length > 1 ? 's' : '') + ' Nº ' + nums.join(', ') : '',
+        a.pedido ? solConsolTxt(a.consol) : '', a.preparada ? 'preparada en Mails de carga, falta guardarla' : ''].filter(Boolean).join(' · ')),
+      t: a.pedido ? a.pedido.txt : solConsolTxt(a.consol), tc: a.pedido ? 'a' : 'r' };
+    if(!a.neg){ it.sinCheck = true; it.t = 'no dice de qué negocio es'; it.tc = 'a'; it.accion = { label: 'Ver el mail', onclick: 'solVerMail(' + a.d._rn + ')' }; }
+    return it;
+  });
+  const cuantos = its => its.reduce((s, i) => s + i.sol.length, 0);
+  return { id: 'solicitudes', nivel: falt.some(x => !x.pedido) ? 'urg' : 'hoy', ico: '📋', tit: 'Faltan solicitudes de exportación', unidad: 'lote', cuenta: falt.length,
+    que: 'llegó el aviso de carga y nunca la solicitud', items, nota: 'Si la solicitud llega, el lote sale solo de esta lista.',
+    acciones: [{ label: (n, its) => 'Pedir las solicitudes (' + cuantos(its) + ')', filtro: it => it.neg && it.sol.some(x => !x.pedido || x.pedido.dias >= SOL_ESPERA), fn: solPedir },
+      { label: (n, its) => 'Preparar con el aviso (' + cuantos(its) + ')', filtro: it => it.neg && it.sol.some(x => !x.preparada), secundario: true, fn: solPreparar }] };
+}
+function solVerMail(rn){ const d = _docs.find(x => x._rn === rn); if(d) window.open('https://mail.google.com/mail/u/0/#search/' + encodeURIComponent('rfc822msgid:' + d.clave.split('|')[0].slice(4)), '_blank'); }
+// Un solo borrador con todos los lotes tildados. No se manda: queda en Gmail. Destinatarios: hoja CONTACTOS ("Argen Peanuts").
+async function solPedir(items){
+  const xs = items.flatMap(i => i.sol).filter(x => x.neg === negocioActivo);
+  if(!xs.length) return;
+  const para = [...new Set(contactosDeExportador('Argen Peanuts').filter(c => !esDeOtroNegocio(c)).map(c => c.email).filter(Boolean))];
+  if(!para.length){ alert('No hay contactos de "Argen Peanuts" en la hoja CONTACTOS. Agregalos ahí (en la columna Empresa, con ese nombre) y probá de nuevo.'); return; }
+  const cc = [...new Set(contacts.filter(c => c.ccSiempre && !esDeOtroNegocio(c)).map(c => c.email).concat([CC_EQUIPO]))].filter(e => e && para.indexOf(e) < 0);
+  const fechas = [...new Set(xs.map(x => x.consol).filter(Boolean))].map(f => f.split('-').reverse().join('/'));
+  // El asunto se usa para reconocer la respuesta con la solicitud adjunta (esRespuestaAReclamo acá y filtrar.js en n8n): si cambia, cambiarlo en los dos
+  const asunto = 'Solicitud de exportación pendiente - ' + (negocioActivo === 'buzaram' ? 'Buzaram' : 'AXT') + (fechas.length === 1 && xs.every(x => x.consol) ? ' - carga ' + fechas[0] : '');
+  const lineas = items.map(i => '- ' + i.sol.map(x => x.lote).join(', '));
+  const cuerpo = 'Buen día,\n\nRecibimos el aviso de carga de ' + (xs.length === 1 ? 'este lote, pero no nos llegó la solicitud de exportación. ¿Nos la podrán enviar?' : 'estos lotes, pero no nos llegó la solicitud de exportación. ¿Nos la podrán enviar?') + '\n\n' + lineas.join('\n') + '\n\n¡Muchas gracias!';
+  const ok = await showConfirm('Pedir las solicitudes de exportación', 'Se crea UN borrador en tu Gmail (no se manda). Lo revisás y lo mandás vos.', { okLabel: 'Crear borrador', icono: '✉️',
+    detalle: '<div><span style="color:var(--text3);">Para:</span> <b>' + escaparHtml(para.join(', ')) + '</b></div>' + (cc.length ? '<div><span style="color:var(--text3);">CC:</span> ' + escaparHtml(cc.join(', ')) + '</div>' : '')
+      + '<div><span style="color:var(--text3);">Asunto:</span> <b>' + escaparHtml(asunto) + '</b></div><div style="white-space:pre-wrap;margin-top:6px;font-size:12px;">' + escaparHtml(cuerpo) + '</div>' });
+  if(!ok) return;
+  if(!(await createGmailDraft(para.join(', '), cc.join(', '), asunto, cuerpo))) return;
+  for(const x of xs) await appendLog({ accion: SOL_ACCION, detalle: 'lote ' + x.lote + ': ' + (x.num ? 'aviso Nº ' + x.num + ' ' : '') + '→ Argen Peanuts (mail con ' + xs.length + ' lote' + (xs.length > 1 ? 's' : '') + ')' }).catch(() => {});
+  try{ await loadLog(); }catch(e){}
+}
+// El mail del aviso en ESTA casilla (los ids de Gmail son distintos en cada una)
+async function solMailLocal(gid){
+  const l = await gmailJson('messages?maxResults=1&q=' + encodeURIComponent('rfc822msgid:' + String(gid).slice(4)));
+  const x = (l.messages || [])[0];
+  if(!x) return null;
+  mcG().gmsg.set(x.id, gid);
+  return { id: x.id, threadId: x.threadId };
+}
+function solProducto(lote, item){
+  const p = String((item || {}).producto || ''), cal = (p.match(/\b\d{2}\/\d{2}\b/) || [])[0];
+  if(/^BL/.test(lote) && !/^BLS/.test(lote) && !/split|partido/i.test(p) && cal) return 'Blanched peanuts ' + cal;
+  return detectProduct(lote, p);
+}
+// Una carga por lote. Si el aviso trae varios lotes que entran juntos en un contenedor (hasta 28 tn), es una sola carga.
+// Con varias cargas en un aviso el booking no se copia: el aviso 950 decía uno solo y cada carga tenía el suyo.
+function solTarjetas(xs, local){
+  const d = xs[0].d, av = xs[0].av || {}, todos = av.items || [], suma = xs.reduce((s, x) => s + ((x.item || {}).tns || 0), 0);
+  const grupos = xs.length > 1 && xs.every(x => x.item) && suma <= 28 ? [xs] : xs.map(x => [x]);
+  const solos = grupos.length === 1 && solLotes(d.lotes).length === xs.length;
+  return grupos.map(g => {
+    const lotes = g.map(x => x.lote), it = g[0].item, tn = g.reduce((s, x) => s + ((x.item || {}).tns || 0), 0), producto = solProducto(lotes[0], it);
+    const nav = /MEDITERRANEAN/i.test(av.naviera) ? 'MSC' : /OCEAN NETWORK/i.test(av.naviera) ? 'ONE' : av.naviera || '';
+    const data = { lots: lotes.join(', '), product: producto, tns: tn ? String(Math.round(tn * 1000) / 1000).replace('.', ',') : '', packing: it ? detectPacking(it.envase) : '', exporter: 'Argen Peanuts',
+      port: String(av.puerto || '').toLowerCase().replace(/\b\w/g, c => c.toUpperCase()), vessel: av.buque || '', shipping: nav, etd: av.etd || '', eta: '', priceFOB: '', booking: solos ? av.booking || '' : '', forwarder: forwarderDetectado(av.forwarder) };
+    const fuentes = {}; Object.keys(data).forEach(k => { if(data[k]) fuentes[k] = 'aviso de carga' + (g[0].num ? ' Nº ' + g[0].num : ''); });
+    const avisos = ['Está armada con el aviso de carga: falta la solicitud. Lo amarillo no figura en el aviso.'];
+    if(!solos && av.booking) avisos.push('El aviso trae ' + todos.length + ' lotes con el booking ' + av.booking + ': puede ser de otra carga, por eso no lo puse.');
+    const nop = /roasted|paste/i.test(producto); if(nop) avisos.push('El aviso no dice si es NOP: queda tildado "¿NOP en duda?".');
+    const c = mcNuevaTarjeta({ clave: local.id + '|aviso ' + lotes.join(' '), tipo: 'argen', negocio: xs[0].neg, motivoNegocio: 'Argen Peanuts siempre va a AXT', archivo: 'aviso ' + lotes.join(', '), data,
+      mail: { id: local.id, threadId: local.threadId, asunto: d.asunto || d.nombre, fechaMs: g[0].ms, tipo: 'aviso' }, consol: g[0].consol, pol: 'BUE', lots: data.lots, fuentes, avisos, hints: { destino: av.destino || '' } });
+    c.aviso = true; c.avisoLotes = lotes; c.item.duda = nop;
+    return c;
+  });
+}
+async function solPreparar(items){
+  const xs = items.flatMap(i => i.sol).filter(x => x.neg === negocioActivo && !x.preparada), por = new Map(), sin = [];
+  xs.forEach(x => { if(!por.has(x.d.clave)) por.set(x.d.clave, []); por.get(x.d.clave).push(x); });
+  let n = 0;
+  for(const [clave, l] of por){
+    const local = await solMailLocal(clave.split('|')[0]);
+    if(!local){ sin.push(...l.map(x => x.lote)); continue; }
+    const t = solTarjetas(l, local); _mc.cards.push(...t); n += t.length;
+  }
+  if(sin.length) alert('No preparé ' + sin.join(', ') + ': el mail del aviso no está en tu Gmail.');
+  if(!n) return;
+  _mc.pendientes = _mc.cards.filter(c => c.item.estado !== 'ok' && !c.noCargable).length; mcBadge();
+  showView('mails');
+  showToast(n + ' carga' + (n > 1 ? 's' : '') + ' preparada' + (n > 1 ? 's' : '') + ' con el aviso. Completá lo amarillo y guardá: todavía no se escribió nada.', 'info', 8000);
+}
+function solDescartar(k){
+  const c = _mc.cards[k]; if(!c || !c.aviso) return;
+  _mc.cards.splice(k, 1);
+  _mc.pendientes = _mc.cards.filter(x => x.item.estado !== 'ok' && !x.noCargable).length; mcBadge();
+  renderBandeja(); showToast('Descartada. El lote sigue en Para hacer hoy hasta que llegue la solicitud.', 'info');
+}
+// ── La solicitud llega después de haber guardado la carga: se compara con la fila y se completa, sin duplicarla ──
+const SOL_CMP = [['product', 'Producto', 'PRODUCT'], ['tns', 'Toneladas', 'TNS'], ['packing', 'Packing', 'PACKING'], ['lots', 'Lotes', 'LOTS'], ['booking', 'Booking', 'BOOKING'], ['shipping', 'Naviera', 'SHIPPING'], ['vessel', 'Buque', 'VESSEL'],
+  ['consol', 'Consolidación', 'CONSOLIDACION'], ['etd', 'ETD', 'ETD'], ['eta', 'ETA', 'ETA'], ['port', 'Puerto', 'PORT'], ['contractProv', 'Contract Proveedor', 'CONTRACT_PROVEEDOR'], ['priceFOB', 'Price FCA', 'PRICE_FCA']];
+function solYaCargada(c){
+  if(c.tipo !== 'argen' || c.aviso || c.noCargable || c.item.estado === 'ok' || c.negocio !== negocioActivo) return null;
+  const ls = solLotes(((c.item.edit || {}).lots) || ((c.item.data || {}).lots));
+  const rs = ls.length ? allRowsAll.filter(r => ls.some(l => solEnFila(l, '', r[COL.LOTS], ''))) : [];
+  return rs.length === 1 ? rs[0] : null;       // en varias filas no se elige sola: queda el aviso de siempre
+}
+function solDiferencias(c, row){
+  const v = mcValoresCampos(c.item);
+  v.product = productoSegunReglas(v.product, String(row[COL.CUSTOMER] || ''), v.port);
+  return SOL_CMP.filter(([k, , col]) => COL[col] >= 0 && String(v[k] || '').trim() && acNorm(k, v[k]) !== acNorm(k, row[COL[col]]))
+    .map(([k, nombre, col]) => ({ k, nombre, col: COL[col], antes: String(row[COL[col]] || '').trim(), va: String(v[k]).trim() }));
+}
+function solArmar(){
+  // Tarjetas hechas con un aviso cuya solicitud ya llegó (o cuyo lote ya se cargó): salen, manda la solicitud
+  const conSol = new Set(); _mc.cards.forEach(c => { if(!c.aviso) solLotes((c.item.data || {}).lots).forEach(l => conSol.add(l)); });
+  const antes = _mc.cards.length;
+  _mc.cards = _mc.cards.filter(c => !c.aviso || c.item.estado === 'ok' || c.negocio !== negocioActivo || !c.avisoLotes.some(l => conSol.has(l) || allRowsAll.some(r => solEnFila(l, '', r[COL.LOTS], ''))));
+  if(_mc.cards.length < antes) showToast('Llegó la solicitud (o ya se cargó el lote): saqué lo que estaba preparado con el aviso.', 'info', 7000);
+  _mc.cards.forEach(c => { if(c.cmp || !solYaCargada(c)) return; c.cmp = new Set(solDiferencias(c, solYaCargada(c)).filter(x => !x.antes).map(x => x.k)); c.item.incluir = false; });
+}
+function solCmpMarcar(k, campo){ const c = _mc.cards[k]; if(!c || !c.cmp) return; if(c.cmp.has(campo)) c.cmp.delete(campo); else c.cmp.add(campo); }
+function solVestir(c, html){
+  if(c.item.estado === 'ok') return html;
+  if(c.aviso) return html.replace(/<input (?![^>]*type=)(?![^>]*placeholder=)/g, '<input placeholder="completar" ');
+  const row = solYaCargada(c); if(!row) return html;
+  const k = _mc.cards.indexOf(c), dif = solDiferencias(c, row);
+  const caja = '<div class="sol-cmp"><b>Llegó la solicitud de ' + escH(String(row[COL.LOTS] || '')) + ', que ya está en la fila ' + row._sheetRow + '</b>'
+    + (dif.length ? '<div class="sol-cmp-n">Tildá lo que querés pasar a la planilla. Lo que está vacío ya viene tildado.</div>' + dif.map(x => '<label><input type="checkbox"' + (c.cmp && c.cmp.has(x.k) ? ' checked' : '') + ' onchange="solCmpMarcar(' + k + ',\'' + x.k + '\')"> ' + escH(x.nombre) + ': ' + escH(x.antes || '(vacío)') + ' → <b>' + escH(x.va) + '</b></label>').join('')
+      : '<div class="sol-cmp-n">Coincide con lo que hay en la planilla.</div>')
+    + '<button class="btn primary" onclick="solCompletar(' + k + ')">' + (dif.length ? 'Comparar y completar' : 'Listo, ya está cargada') + '</button></div>';
+  return html.replace('<div class="mc-grid">', () => caja + '<div class="mc-grid">');
+}
+async function solCompletar(k){
+  const c = _mc.cards[k], row = c && solYaCargada(c); if(!row || !accessToken) return;
+  const sr = row._sheetRow, cambios = solDiferencias(c, row).filter(x => c.cmp && c.cmp.has(x.k));
+  const ok = await showConfirm(cambios.length ? 'Completar la fila ' + sr + ' con la solicitud' : 'La solicitud ya está cargada', (cambios.length ? 'Se cambia solo lo tildado, en la misma fila.' : 'No se cambia nada en la planilla.') + ' La solicitud sale de Mails de carga.',
+    { icono: '📋', okLabel: cambios.length ? 'Completar' : 'Listo', detalle: cambios.map(x => '<div>' + escH(x.nombre) + ': ' + escH(x.antes || '(vacío)') + ' → <b>' + escH(x.va) + '</b></div>').join('') });
+  if(!ok) return;
+  const hechos = [];
+  if(cambios.length){
+    let f; try{ f = (await releerFilasCarga([sr]))[sr] || { valores: [], formulas: [] }; }catch(e){ alert(e.message); return; }
+    if(String(f.valores[COL.LOTS] || '').trim() !== String(row[COL.LOTS] || '').trim()){ alert('La fila ' + sr + ' cambió en la planilla (ya no tiene el mismo lote). No se escribió nada: sincronizá y probá de nuevo.'); return; }
+    const data = {}, saltadas = [];
+    cambios.forEach(x => {
+      if(esFormulaCelda(f.formulas[x.col]) || (_arrayCols && _arrayCols.has(x.col))) saltadas.push(x.nombre + ' tiene fórmula: no lo toco');
+      else if(String(f.valores[x.col] || '').trim() !== x.antes) saltadas.push(x.nombre + ' cambió en la planilla mientras tanto');
+      else { data[x.col] = x.va; hechos.push(x); }
+    });
+    if(hechos.length && !(await writeRow(data, sr))){ alert('No se pudo escribir en la planilla. No se cambió nada.'); return; }
+    if(hechos.length) await appendLog({ bl: String(row[COL.BL] || '').trim(), customer: String(row[COL.CUSTOMER] || '').trim(), accion: 'solicitud comparada con la carga', detalle: 'fila ' + sr + ' - ' + hechos.map(x => x.nombre + ' ' + (x.antes || '(vacío)') + ' -> ' + x.va).join(' · ') }).catch(() => {});
+    if(saltadas.length) alert('Quedó sin cambiar:\n' + saltadas.join('\n'));
+  }
+  await mcRegistrar(c.clave, 'cargada', negocioActivo, sr, c.mail.asunto, 'solicitud de una carga que ya estaba');
+  await mcCerrarMailSiCorresponde(c.mail.id, c.mail.asunto); await mcCerrarHiloSiCorresponde(c.mail);
+  try{ await acResolver(c, 'lista_manual', { fila: sr, negocio: negocioActivo, detalle: 'la carga ya estaba' }); }catch(e){ console.warn('AUTO_CARGAS:', e); }
+  _mc.cards = _mc.cards.filter(x => x !== c);
+  _mc.pendientes = _mc.cards.filter(x => x.item.estado !== 'ok' && !x.noCargable).length; mcBadge();
+  if(hechos.length){ hechos.forEach(x => { row[x.col] = x.va; }); _dataVersion++; showToast('✓ Fila ' + sr + ' completada con la solicitud', 'ok'); }
+  renderBandeja();
+}
+// En segundo plano: las cargas que preparó n8n (para saber qué solicitudes llegaron) y, si algún aviso no dice de qué negocio es, la otra planilla.
+async function solRefrescar(){
+  if(!accessToken || !cfg.hubSheetId || _mc.cargando || window.__sinAutoGuardado) return;
+  await acCargar();
+  if(_docs.some(d => d.tipo === 'aviso_carga' && /^mid:/.test(d.clave) && !solNegocio(d)) && !mcOtrasVigentes()){ try{ await mcCargarOtroNegocio(); }catch(e){} }
+  _hoyCache = null; hoyBadge();
+  if(currentView === 'hoy' && !formularioAbierto()) renderHoy();
+}
+
 // ─── AUTOMATIZACION (n8n) ────────────────────────────────────────────────────
 // n8n lee los mails, extrae con IA, los controla y deja cada carga PREPARADA en la pestaña AUTO_CARGAS de HUB LATINUT. Aca no se escribe nada en las
 // cargas ni en MAILS_CARGA por eso: la carga preparada aparece en Pendientes (con la etiqueta "Preparada por n8n") y se revisa y guarda como siempre.
@@ -20341,6 +20603,8 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
+  { fecha:'28/12/2026', versiones:['docs-2026-12-28','carpetas-2026-12-28','dimipro-2026-12-28'], cambio:'Avisos de carga de Argen: se reconocen por el nombre, sin IA. Antes algunos se anotaban como shipping o aviso de salida. De los que llegan por mail se guardan los datos (lote, producto, toneladas, booking, buque, fechas). No se atan a ninguna carga ni van a Dimipro, aunque estén anotados con otro tipo.', control:'En Para hacer hoy, "Faltan solicitudes de exportación" muestra los lotes con aviso y sin solicitud.' },
+  { fecha:'28/12/2026', versiones:['etapa1-2026-12-28'], cambio:'Cargas desde los mails: si Argen responde nuestro pedido "Solicitud de exportación pendiente" con la planilla adjunta, la carga se prepara. Antes las respuestas se salteaban. Si la respuesta no trae planilla, no se hace nada.', control:'La carga aparece en Mails de carga y el lote sale de Para hacer hoy.' },
   { fecha:'23/12/2026', versiones:['etapa1-2026-12-23'], cambio:'Cargas desde los mails: cada carga preparada ya trae el forwarder (Transcargo o Pluscargo). En Argen sale de la casilla FORWARDER de la planilla del despachante; en Nutrin, del asunto o el cuerpo del mail. Es una regla fija, sin IA: si no lo dice, queda vacío.', control:'En Mails de carga, el campo Forwarder de cada tarjeta viene completo.' },
   { fecha:'23/12/2026', versiones:['docs-2026-12-23b'], cambio:'Documentos: si en la misma cadena de mails llega otro PDF con un nombre que no dice nada (por ejemplo "DRAFT BL.pdf" con el BL corregido), ahora se lee. Antes n8n creía que era el mismo archivo y lo salteaba.', control:'El BL corregido que manda el forwarder respondiendo el mismo mail aparece en los documentos de su carga.' },
   { fecha:'23/12/2026', versiones:['docs-2026-12-23'], cambio:'Documentos: también lee los mails que Pluscargo manda directo a una persona (antes solo los que llegaban por operaciones@). Los estados de cuenta no.', control:'Un BL que Pluscargo contesta directo aparece en los documentos de su carga.' },
@@ -20608,7 +20872,7 @@ function renderAutomatizacion(){
 // Lo escribe el workflow manual "Documentos · Prueba con el pasado" en PRUEBA_DOCS (un documento por fila, con su veredicto) y
 // PRUEBA_FC (facturas del proveedor contra el Apps Script). La fila 5 de N8N_ESTADO dice cuando se corrio y que ventana.
 const PRUEBA_TIPOS = { bl: 'BL', fc_proveedor: 'FC del proveedor', fc_axt: 'FC de AXT', packing: 'Packing', origen: 'Certificado de origen', fito: 'Fitosanitario',
-  isf: 'ISF', jla: 'Análisis (JLA)', seguro: 'Seguro', shipping: 'Shipping', aviso_salida: 'Aviso de salida', proforma: 'Proforma', planilla: 'Planilla', otro: 'Otros' };
+  isf: 'ISF', jla: 'Análisis (JLA)', seguro: 'Seguro', shipping: 'Shipping', aviso_salida: 'Aviso de salida', aviso_carga: 'Aviso de carga', proforma: 'Proforma', planilla: 'Planilla', otro: 'Otros' };
 const PRUEBA_BIEN = ['acierto', 'completaría', 'atado'], PRUEBA_FUERA = ['no es documento', 'reemplazada'];
 const pruebaFila = f => ({ fecha: f[0] || '', negocio: docNegocioDeTexto(f[1]), remitente: f[2] || '', asunto: f[3] || '', archivo: f[4] || '', tipo: f[5] || 'otro', numero: f[6] || '',
   filas: f[7] || '', lotes: f[8] || '', estado: f[9] || '', veredicto: String(f[10] || '').trim(), dice: f[11] || '', script: f[12] || '', detalle: f[13] || '', clave: f[14] || '' });
@@ -20788,7 +21052,7 @@ function n8nPanelHtml(ahora){
 
 
 // Cada 5 minutos (con el hub abierto) se vuelve a contar cuantos mails de carga hay sin procesar.
-setInterval(() => { if(!window.__sinAutoGuardado && accessToken && !document.hidden){ mcRefrescarBadge(); mcRefrescarLotesCalidad().catch(() => {}); lbmCargar().catch(() => {}); loadLog().catch(() => {}); if(negocioActivo === 'axt' && _docsListo && !_dimiSel) cargarDocumentos().catch(() => {}); } }, 300000);
+setInterval(() => { if(!window.__sinAutoGuardado && accessToken && !document.hidden){ mcRefrescarBadge(); mcRefrescarLotesCalidad().catch(() => {}); lbmCargar().catch(() => {}); loadLog().catch(() => {}); if(negocioActivo === 'axt' && _docsListo && !_dimiSel) cargarDocumentos().catch(() => {}).then(() => solRefrescar()).catch(() => {}); } }, 300000);
 
 // ─── ACCIONES RÁPIDAS ────────────────────────────────────────────────────────
 
