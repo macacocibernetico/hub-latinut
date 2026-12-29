@@ -10686,6 +10686,8 @@ async function lbmCargar(forzar){
       const l = (d && d.detalle && d.detalle.liberaciones) || {};
       _lbm.revisar = Array.isArray(l.revisar) ? l.revisar : []; _lbm.hechas = Array.isArray(l.hechas) ? l.hechas : []; _lbm.ms = l.ms || 0; _lbm.ultima = Date.now();
       _lbm.docsFecha = d ? String(d.fecha || '') : ''; _lbm.docsLeido = true;
+      const pg = (d && d.detalle && d.detalle.pagares) || {};
+      _lbm.pagares = Array.isArray(pg.revisar) ? pg.revisar : [];
       const cb = (d && d.detalle && d.detalle.cobros) || {};
       _cob.avisos = Array.isArray(cb.avisos) ? cb.avisos : []; _cob.ms = cb.ms || 0;
     }
@@ -10737,6 +10739,25 @@ function lbmPendientes(){
     const filas = (p.filas || []).map(f => todas.find(r => r._sheetRow === f.fila && lbmNorm(r[COL.BL]) === lbmNorm(f.bl))).filter(r => r && lbmEsperando(r));
     return filas.length ? Object.assign({}, p, { filas }) : null;
   }).filter(Boolean);
+}
+// Avisos de DocuSign que n8n no pudo atar a una carga (pagarés de AXT), del negocio abierto. Los de "subido" se van solos cuando la carga queda marcada.
+function pagPendientes(){
+  const neg = lbmNegocio(), desc = lbmDescartadas(), todas = allRows.concat(filasCerradas());
+  if(getNegocioConfig().sinPagares) return [];
+  return (_lbm.pagares || []).filter(p => p && p.negocio === neg && !desc.has(p.key)).map(p => {
+    if(p.tipo !== 'subido') return Object.assign({}, p, { filas: [] });
+    const filas = (p.filas || []).map(f => todas.find(r => r._sheetRow === f.fila && lbmNorm(r[COL.BL]) === lbmNorm(f.bl))).filter(r => r && ['sin_enviar', 'axt'].indexOf(estadoPagare(r).key) >= 0);
+    return filas.length ? Object.assign({}, p, { filas }) : null;
+  }).filter(Boolean);
+}
+function pagPendHtml(p){
+  const esc = escaparHtml;
+  const det = p.filas.length ? 'Puede ser: ' + p.filas.map(r => 'fila ' + r._sheetRow + ' (FC ' + ([r[COL.INVOICE_CLIENTE], r[COL.INVOICE_FC_SERV]].map(x => String(x || '').trim()).filter(Boolean).join(' ') || '—') + ')').join(', ')
+    : ((p.fcs || []).length ? 'Facturas ' + p.fcs.join(', ') : '');
+  return '<div class="auto-it rev"><div class="auto-ic" aria-hidden="true">🖊</div><div class="auto-cu"><div class="auto-q"><span>' + (p.tipo === 'firmado' ? 'Pagaré firmado' : 'Pagaré subido a DocuSign') + ', sin marcar</span></div>'
+    + '<div class="auto-d">' + esc(p.nombre) + ' · ' + lbmFechaTxt(p.fechaMs) + '</div>' + (det ? '<div class="auto-d">' + esc(det) + '</div>' : '')
+    + '<div class="auto-d auto-warn">' + esc(p.nota) + '</div><div class="auto-btns"><button class="btn" onclick="lbmVerMail(\'' + esc(p.hilo) + '\')">Ver mail</button>'
+    + '<button class="btn primary" onclick="autoCerrar();showView(\'pagares\')">Marcar en Pagarés</button><button class="btn" onclick="lbmDescartar(\'' + esc(p.key) + '\')">Ya lo vi</button></div></div></div>';
 }
 function lbmFechaTxt(ms){ const d = new Date(ms); return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
 function lbmTitulo(p){ return (p.de || 'El forwarder') + ' mandó una liberación'; }
@@ -10910,7 +10931,10 @@ const AUTO_REGLAS = {
   lib_si: { ic: '✅', tit: 'Liberación recibida: SI', noRepetir: 'Que n8n no vuelva a marcar SI en esta carga por este mail (si llega otro mail de liberación, sí)' },
   lib_ok: { ic: '👍', tit: 'OK de la contraparte: a recibir', noRepetir: 'Que n8n no vuelva a poner "recibir" en esta carga por este OK' },
   // Lo que n8n anota solo en Cargas desde los documentos de los mails (BL, facturas, contenedores): una celda que estaba vacía
-  docs: { ic: '📄', tit: '', noRepetir: '' }
+  docs: { ic: '📄', tit: '', noRepetir: '' },
+  // Pagarés de AXT por los mails de DocuSign (29/12/2026)
+  pag_env: { ic: '📤', tit: 'Pagaré subido a DocuSign: Enviado', noRepetir: 'Que n8n no vuelva a marcar Enviado en esta carga por este mail' },
+  pag_firm: { ic: '🖊', tit: 'Pagaré firmado por todos: Firmado', noRepetir: 'Que n8n no vuelva a marcar Firmado en esta carga por este mail' }
 };
 const AUTO_DOCS_TIT = { 'BL': 'BL anotado en Cargas', 'Invoice Proveedor': 'Factura del proveedor anotada', 'Containers': 'Contenedores anotados',
   'Invoice Cliente': 'FC anotada (Invoice Cliente)', 'Invoice Serv': 'FC de servicios anotada (Invoice Serv)' };
@@ -10918,7 +10942,7 @@ function autoTitulo(e){ return e.regla === 'docs' ? (AUTO_DOCS_TIT[e.columna] ||
 function autoNoRepetir(e){ return e.regla === 'docs' ? 'Que n8n no vuelva a anotar ' + e.columna + ' en esta carga' : AUTO_REGLAS[e.regla].noRepetir; }
 // Columna de Cargas de cada aviso (por nombre, como todo el hub)
 function autoColIdx(columna){
-  const c = { 'TELEX': COL.TELEX, 'BL': COL.BL, 'Invoice Cliente': COL.INVOICE_CLIENTE, 'Invoice Serv': COL.INVOICE_FC_SERV, 'Invoice Proveedor': COL.INVOICE_PROVEEDOR, 'Containers': COL.CONTAINERS }[columna];
+  const c = { 'TELEX': COL.TELEX, 'BL': COL.BL, 'Invoice Cliente': COL.INVOICE_CLIENTE, 'Invoice Serv': COL.INVOICE_FC_SERV, 'Invoice Proveedor': COL.INVOICE_PROVEEDOR, 'Containers': COL.CONTAINERS, 'Enviado': COL.PAGARE_ENVIADO, 'Firmado': COL.PAGARE_FIRMADO }[columna];
   return c === undefined ? -1 : c;
 }
 const autoVacio = t => /^not found$/i.test(String(t || '').trim()) ? '' : String(t || '');   // "Not found" lo dejaban fórmulas viejas: es vacío
@@ -10953,7 +10977,7 @@ function autoFila(e){
 function autoSinVer(ev){ const v = autoVistos(); return (ev || autoEventos()).filter(e => !e.despues && !v.has(e.id)); }
 function autoBadge(){
   let n = 0;
-  try{ n = autoSinVer().length + lbmPendientes().length + (n8nDocsParado() ? 1 : 0); }catch(e){ n = 0; }
+  try{ n = autoSinVer().length + lbmPendientes().length + pagPendientes().length + (n8nDocsParado() ? 1 : 0); }catch(e){ n = 0; }
   const b = document.getElementById('auto-badge');
   if(b){ b.textContent = n > 99 ? '99+' : (n ? String(n) : ''); if(n) b.classList.remove('hidden'); else b.classList.add('hidden'); }
   const btn = document.getElementById('auto-btn');
@@ -11033,13 +11057,13 @@ function autoRender(){
   const p = document.getElementById('auto-panel');
   if(!p || !_auto.abierto) return;
   const esc = escaparHtml, nc = getNegocioConfig(), vistos = autoVistos();
-  const ev = autoEventos(), pend = lbmPendientes(), sinVer = autoSinVer(ev);
+  const ev = autoEventos(), pend = lbmPendientes(), pendPag = pagPendientes(), sinVer = autoSinVer(ev);
   const f = _auto.filtro;
   const chip = (k, t) => '<button class="auto-chip' + (f === k ? ' on' : '') + '" aria-pressed="' + (f === k) + '" onclick="autoFiltro(\'' + k + '\')">' + t + '</button>';
   let h = '<div class="auto-ph"><div class="auto-pt"><div><div class="auto-t">Lo que hizo n8n solo · ' + esc(nc.label) + '</div>'
     + '<div class="auto-s">Últimos ' + AUTO_DIAS + ' días · se actualiza cada 5 minutos</div></div>'
     + '<button class="auto-x" onclick="autoCerrar()" aria-label="Cerrar">×</button></div>'
-    + '<div class="auto-filtros">' + chip('sinver', 'Sin ver (' + sinVer.length + ')') + chip('todo', 'Todo') + chip('revisar', 'Para revisar (' + pend.length + ')')
+    + '<div class="auto-filtros">' + chip('sinver', 'Sin ver (' + sinVer.length + ')') + chip('todo', 'Todo') + chip('revisar', 'Para revisar (' + (pend.length + pendPag.length) + ')')
     + (sinVer.length && f !== 'revisar' ? '<button class="auto-lnk" onclick="autoMarcarVistos()">Marcar todo como visto</button>' : '') + '</div></div>';
   const parado = n8nParadoHtml();
   h += parado;
@@ -11058,7 +11082,8 @@ function autoRender(){
       + '<button class="btn primary" onclick="autoCerrar();showView(\'liberaciones\')">Marcar en Liberaciones</button>'
       + '<button class="btn" onclick="lbmDescartar(\'' + esc(x.key) + '\')">Ya lo vi</button></div></div></div>').join('');
   }
-  if(!lista.length && !pend.length){
+  if(pendPag.length) h += '<div class="auto-dia">Pagarés para revisar</div>' + pendPag.map(pagPendHtml).join('');
+  if(!lista.length && !pend.length && !pendPag.length){
     h += '<div class="auto-vacio">' + (f === 'sinver' && ev.length ? 'Ya viste todo lo que hizo n8n. Está en "Todo".' : (f === 'revisar' ? 'No quedó nada para revisar.' : 'n8n no cambió nada solo en los últimos ' + AUTO_DIAS + ' días en ' + esc(nc.label) + '.')) + '</div>';
   }
   p.innerHTML = h;
@@ -11110,6 +11135,7 @@ async function autoCambiar(id, idx){
   if(!okW){ alert('No se pudo escribir en la planilla. No se cambió nada.'); return; }
   r[ci] = valor;
   if(valor === 'SI' && e.columna === 'TELEX') await pintarCeldas([r._sheetRow], COL.TELEX, COLOR_BLANCO);
+  if(e.regla === 'pag_firm') await pintarCeldas([r._sheetRow], COL.PAGARE_FIRMADO, COLOR_NARANJA);   // vuelve a estar pendiente de firma
   let excOk = true;
   if(noRepetir) excOk = await autoAgregarExcepcion(e, motivo);
   await appendLog({ fc: e.fc, fcServ: '', bl: e.bl, customer: e.cliente,
@@ -14400,6 +14426,7 @@ async function sendDraft(){
 // Qué cambió en cada actualización, en palabras de todos los días. REGLA: cada vez que se publica el hub (o cambia algo que n8n hace solo)
 // se suma una línea ARRIBA, con el n siguiente. Solo lo que ya está publicado. El detalle técnico de n8n sigue en N8N_CAMBIOS.
 const NOVEDADES = [
+  { n:61, fecha:'29/12/2026', area:'Pagarés', txt:'Los pagarés de AXT se marcan solos con los mails de DocuSign: cuando AXT lo sube, Enviado pasa a SI; cuando lo firman todos, Firmado pasa a SI. Lo ves en la campanita, con Deshacer. Si hay dos pagarés del mismo cliente y ETD y el mail no dice cuál es, no se marca y queda en "Para revisar".' },
   { n:60, fecha:'29/12/2026', area:'Liberaciones', txt:'Cuando Marcela o Yael de Newsan dan el OK a una liberación, el TELEX pasa solo a "recibir" aunque escriban "Esta ok" o saluden antes. Hasta ahora solo se marcaba si el mail empezaba con "ok".' },
   { n:59, fecha:'28/12/2026', area:'Documentos', txt:'Los packing list que llegan por mail en Word ahora también se guardan solos en la carpeta de la carga. Antes solo se guardaban los PDF.' },
   { n:58, fecha:'28/12/2026', area:'Contratos', txt:'Al elegir contrato solo aparecen los del producto de la carga; si está en duda (NOP o vitaminas), aparecen los de los dos. Y al pasar una carga de NOP a común, o al revés, cambia también el contrato: si hay más de uno posible, te lo hace elegir.' },
@@ -20872,6 +20899,7 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
+  { fecha:'29/12/2026', versiones:['docs-2026-12-29b'], cambio:'Pagarés de AXT: n8n lee los mails de DocuSign. "Complete with Docusign" (AXT lo subió) pone Enviado = SI y "Completed" (firmado por todos) pone Firmado = SI. El firmado se ata por las facturas que nombra el PDF; el subido, comparando el aviso con los pagarés generados en Drive. Nunca pisa un "-" ni otra cosa ya escrita, ni toca cargas BL Original. Buzaram no usa pagarés: no se toca.', control:'La campanita muestra cada celda que se marcó sola, con el mail y la opción de deshacer. Lo que no se puede saber queda ahí mismo, en "Para revisar".' },
   { fecha:'29/12/2026', versiones:['docs-2026-12-29'], cambio:'Liberaciones: el OK de Marcela o Yael (Newsan) ahora marca "recibir" aunque el mail no empiece con "ok" ("Esta ok", "Buenas tardes, están ok"). Antes esos se salteaban. Si el OK nombra una carga, marca solo esa. Un "no", una pregunta o un OK con condición no marcan nada.', control:'La campanita muestra cada TELEX que se marcó solo, con el mail del que salió y la opción de deshacer.' },
   { fecha:'28/12/2026', versiones:['docs-2026-12-28d'], cambio:'Documentos: los packing list que llegan en Word también se guardan en la carpeta de la carga (antes solo se tomaban los PDF). Solo los que dicen PACKING en el nombre, y nunca uno que parezca una factura. n8n no lee lo que dice adentro: lo ata por el lote del nombre, el asunto o los otros documentos del mail.', control:'El packing list aparece como llegado en los documentos de la carga. A Dimipro no va solo: queda en Para hacer hoy para mandarlo a mano.' },
   { fecha:'28/12/2026', versiones:['docs-2026-12-28c'], cambio:'Documentos de otro negocio: si los lotes, los contenedores, el booking o la OV de un documento no están en ninguna de las dos planillas, no aparece más para revisar ni se le busca una carga con IA. No importa el forwarder ni quién manda el mail: se sacó la regla que apartaba lo de TIBA, porque puede llevar cargas de Buzaram. Se vuelve a mirar 7 días, por si la carga se anota después.', control:'En DOCUMENTOS quedan como "ignorado", con el detalle "de otro negocio: ..." y los datos que no están en las planillas. Si uno es de ustedes, cargá su booking, contenedor u OV en la planilla y se ata solo dentro de los 7 días del mail.' },
