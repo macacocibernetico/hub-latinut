@@ -8202,6 +8202,10 @@ function repartirFleteGrupo(g, c, v, nota){
 // Toda edición que sale de la grilla pasa por acá. Una fila juntada escribe en sus filas reales; las demás, como siempre.
 function anotarCeldaTabla(row, c, v, nota, silencioso){
   const g = row && row._grupo;
+  if(row && esColFecha(c) && fechaMalEscrita(v) && String(v).trim() !== valorVisible(row, c).trim()){
+    showToast('«' + String(v).trim() + '» no es una fecha: no se cambió nada. Escribila como 27/01/2027 (o 27/1).', 'warn', 7000);
+    return false;
+  }
   if(row && (c === COL.PRODUCT || c === COL.LOTS) && c >= 0){
     const choque = (g || [row]).map(r => choqueLoteVitaminas(c === COL.PRODUCT ? v : valorVisible(r, COL.PRODUCT), c === COL.LOTS ? v : valorVisible(r, COL.LOTS))).find(Boolean);
     if(choque){ showToast('No se cambió: ' + choque, 'warn', 9000); return false; }
@@ -9087,6 +9091,25 @@ function completarFecha(txt, hoy){
   return String(dd).padStart(2, '0') + '/' + String(mm).padStart(2, '0') + '/' + anio;
 }
 
+// ¿Las dos dicen lo mismo? "27/01/2027" y "27/1/2027" son la misma fecha: el hub escribe una y la planilla, según el formato de la celda,
+// muestra la otra. Compararlas como texto hacía creer que alguien había cambiado la celda (pasó con las ETA, 30/12/2026).
+function mismaCelda(a, b, c){
+  a = String(a === undefined || a === null ? '' : a).trim(); b = String(b === undefined || b === null ? '' : b).trim();
+  if(a === b) return true;
+  if(!esColFecha(c)) return false;
+  const fa = completarFecha(a);
+  return /^\d{2}\/\d{2}\/\d{4}$/.test(fa) && fa === completarFecha(b);
+}
+// Una fecha mal tipeada ("0/01/2027", "15/010/2027", "02"): números que no forman una fecha. "SI", "-" y los textos no entran acá.
+function fechaMalEscrita(v){
+  const t = String(v === undefined || v === null ? '' : v).trim();
+  if(!/\d/.test(t) || !/^[\d\s\/.\-]+$/.test(t) || /^\d{4}-\d{1,2}-\d{1,2}$/.test(t)) return false;
+  const m = completarFecha(t).match(/^(\d{2})\/(\d{2})\/(20\d{2})$/);
+  if(!m) return true;
+  const d = new Date(+m[3], +m[2] - 1, +m[1]);
+  return d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[1];   // 31/02 no existe
+}
+
 function anotarCambioTabla(row, c, nuevo, nota, sinPropagar){
   nuevo = (nuevo === undefined || nuevo === null) ? '' : String(nuevo).trim();
   if(nuevo && esColFecha(c)) nuevo = completarFecha(nuevo);
@@ -9631,9 +9654,47 @@ async function _guardarCambiosTablaInterno(){
   lista.forEach(x => {
     const fr = fresco[x.sheetRow];
     if(esFormulaCelda(fr.formulas[x.col])){ x.formula = fr.formulas[x.col]; x.hoy = (fr.valores[x.col] || '').toString().trim(); formulas.push(x); return; }
-    if((fr.valores[x.col] || '').toString().trim() !== x.antes){ x.ahora = (fr.valores[x.col] || '').toString().trim(); conflictos.push(x); return; }
+    if(!mismaCelda(fr.valores[x.col], x.antes, x.col)){
+      x.ahora = (fr.valores[x.col] || '').toString().trim();
+      if(mismaCelda(x.ahora, x.despues, x.col)){ x.antes = x.ahora; }   // la planilla ya dice lo que se quiso poner: no hay nada que preguntar
+      else { conflictos.push(x); return; }
+    }
     aEscribir.push(x);
   });
+  // La celda tiene otro valor que el que se veia en esta pantalla (la cambio otra persona, o esta pantalla estaba vieja): en vez de
+  // tirar lo escrito y hacerlo de nuevo, se pregunta y se pone con un clic. Antes de escribir se relee por si cambio otra vez.
+  let preguntado = false;
+  if(conflictos.length){
+    const e2 = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;'), una = conflictos.length === 1;
+    preguntado = true;
+    const mio = await showConfirm(una ? 'Esa celda ya tenía otro valor' : 'Esas celdas ya tenían otro valor',
+      (una ? 'La cambió otra persona después de que se abrió esta pantalla.' : 'Las cambió otra persona después de que se abrió esta pantalla.') + ' ¿Pongo lo que escribiste?',
+      { icono: '✏️', okLabel: una ? 'Poner lo mío' : 'Poner los míos', detalle: conflictos.map(x => '<div style="margin-bottom:6px;"><b>Fila ' + x.sheetRow + '</b> · ' + e2((x.row[COL.CUSTOMER] || '').trim()) + ' · ' + e2(hdr[x.col] || colIndexToLetter(x.col)) +
+        '<br>En tu pantalla: ' + e2(x.antes || '(vacío)') + ' · Ahora en la planilla: <b>' + e2(x.ahora || '(vacío)') + '</b> · Escribiste: <b>' + e2(x.despues || '(vacío)') + '</b></div>').join('') +
+        '<div style="color:var(--text3);">Si cancelás, queda lo que dice la planilla.</div>' });
+    if(mio){
+      let otra;
+      try{ otra = await releerFilasCarga([...new Set(conflictos.map(x => x.sheetRow))]); }
+      catch(e){ _guardoFallo = true; renderCargas(); alert(e.message); return; }
+      preguntado = false;
+      for(let i = conflictos.length - 1; i >= 0; i--){
+        const x = conflictos[i], fr = otra[x.sheetRow], hoy = (fr.valores[x.col] || '').toString().trim();
+        if(esFormulaCelda(fr.formulas[x.col]) || !mismaCelda(hoy, x.ahora, x.col)){ x.ahora = hoy; continue; }
+        x.antes = hoy; aEscribir.push(x); conflictos.splice(i, 1);
+      }
+    }
+    // Si la ETD o la ETA no se pone, tampoco van las fechas de cobro y de pago al forwarder que se calcularon con ella.
+    conflictos.forEach(b => {
+      if(b.col !== COL.ETD && b.col !== COL.ETA) return;
+      [COL.FECHA_EST_COBRO, COL.FECHA_PAGO_FWD].forEach(cc => {
+        const pe = cc !== undefined && cc >= 0 && cargasPend[b.sheetRow] && cargasPend[b.sheetRow][cc];
+        if(!pe || !pe.nota) return;
+        delete cargasPend[b.sheetRow][cc];
+        const i = aEscribir.findIndex(x => x.sheetRow === b.sheetRow && x.col === cc);
+        if(i >= 0) aEscribir.splice(i, 1);
+      });
+    });
+  }
   // Si la ETD o la ETA de una fila tiene formula en la planilla, ese cambio no se guarda, y la fecha estimada de cobro
   // calculada a partir de ella tampoco: saldria con una fecha que la planilla nunca va a tener.
   for(let i = aEscribir.length - 1; i >= 0; i--){
@@ -9660,9 +9721,10 @@ async function _guardarCambiosTablaInterno(){
       if(cargasPend[x.sheetRow]){ delete cargasPend[x.sheetRow][x.col]; if(!Object.keys(cargasPend[x.sheetRow]).length) delete cargasPend[x.sheetRow]; }
     });
   };
-  const hayBloqueadas = conflictos.length || formulas.length || dependientes.length;
+  const hayBloqueadas = (conflictos.length && !preguntado) || formulas.length || dependientes.length;
   if(!aEscribir.length){
     soltarBloqueadas(); renderCargas();
+    if(!hayBloqueadas){ showToast('Quedó lo que dice la planilla', 'info'); return; }
     await showConfirm('No se guardó nada', 'Ninguno de los cambios se puede escribir.', { icono: '⚠️', okLabel: 'Entendido', detalle });
     return;
   }
@@ -9688,6 +9750,7 @@ async function _guardarCambiosTablaInterno(){
     // Si mientras se guardaba la celda se volvio a tocar, ese cambio nuevo sigue pendiente.
     const pe = cargasPend[x.sheetRow] && cargasPend[x.sheetRow][x.col];
     if(pe && pe.despues === x.despues){ delete cargasPend[x.sheetRow][x.col]; if(!Object.keys(cargasPend[x.sheetRow]).length) delete cargasPend[x.sheetRow]; }
+    else if(pe) pe.antes = x.despues;   // y parte de lo recien guardado: si no, el segundo cambio parecia pisar a otra persona
   });
   soltarBloqueadas();
   _undoTabla.push(aEscribir.map(x => ({ row: x.row, col: x.col, antes: x.antes, despues: x.despues })));
@@ -14426,6 +14489,7 @@ async function sendDraft(){
 // Qué cambió en cada actualización, en palabras de todos los días. REGLA: cada vez que se publica el hub (o cambia algo que n8n hace solo)
 // se suma una línea ARRIBA, con el n siguiente. Solo lo que ya está publicado. El detalle técnico de n8n sigue en N8N_CAMBIOS.
 const NOVEDADES = [
+  { n:63, fecha:'30/12/2026', area:'Cargas', txt:'Al cambiar una ETA (o cualquier fecha) ya no te dice que "cambió en la planilla" cuando nadie la tocó. Y si de verdad la cambió otra persona, te muestra las dos fechas y ponés la tuya con un clic, sin escribirla de nuevo. Además, una fecha mal tipeada, como 0/01/2027, ya no se guarda.' },
   { n:62, fecha:'29/12/2026', area:'Documentos', txt:'Los packing list que llegan por mail en Word se guardan solos en PDF en la carpeta de la carga. En las cargas de AXT a Italia, ese PDF también va solo a la carpeta de Dimipro, con los controles de siempre. Los que ya estaban guardados en Word quedan como están.' },
   { n:61, fecha:'29/12/2026', area:'Pagarés', txt:'Los pagarés de AXT se marcan solos con los mails de DocuSign: cuando AXT lo sube, Enviado pasa a SI; cuando lo firman todos, Firmado pasa a SI. Lo ves en la campanita, con Deshacer. Si hay dos pagarés del mismo cliente y ETD y el mail no dice cuál es, no se marca y queda en "Para revisar".' },
   { n:60, fecha:'29/12/2026', area:'Liberaciones', txt:'Cuando Marcela o Yael de Newsan dan el OK a una liberación, el TELEX pasa solo a "recibir" aunque escriban "Esta ok" o saluden antes. Hasta ahora solo se marcaba si el mail empezaba con "ok".' },
@@ -20656,7 +20720,7 @@ async function solCompletar(k){
     const data = {}, saltadas = [];
     cambios.forEach(x => {
       if(esFormulaCelda(f.formulas[x.col]) || (_arrayCols && _arrayCols.has(x.col))) saltadas.push(x.nombre + ' tiene fórmula: no lo toco');
-      else if(String(f.valores[x.col] || '').trim() !== x.antes) saltadas.push(x.nombre + ' cambió en la planilla mientras tanto');
+      else if(!mismaCelda(f.valores[x.col], x.antes, x.col)) saltadas.push(x.nombre + ' cambió en la planilla mientras tanto');
       else { data[x.col] = x.va; hechos.push(x); }
     });
     if(hechos.length && !(await writeRow(data, sr))){ alert('No se pudo escribir en la planilla. No se cambió nada.'); return; }
