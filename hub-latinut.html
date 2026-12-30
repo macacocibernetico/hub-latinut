@@ -1689,6 +1689,11 @@ body.mc-hay:not(.sin-google) .mobile-toggle::after{content:'';position:absolute;
 .hoy-it .iq{font-weight:600;font-size:13.5px;} .hoy-it .ip{color:var(--text3);font-size:12.5px;margin-top:1px;}
 .hoy-it .ia{display:flex;gap:6px;align-items:center;}
 .hoy-it.off{opacity:.45;}
+.hoy-it.fle{grid-template-columns:minmax(0,1fr);} .hoy-it.fle .ia{flex-wrap:wrap;}
+.fle-l{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;} .fle-tot{margin-left:auto;font-variant-numeric:tabular-nums;}
+.fle-e{font-size:12px;font-weight:700;border-radius:6px;padding:1px 7px;background:var(--bg3);color:var(--text3);} .fle-e.ok{background:rgba(46,125,50,.12);color:var(--ok);} .fle-e.w{background:var(--warn-light);color:var(--warn);} .fle-e.d{background:var(--danger-light);color:var(--danger);}
+.fle-tw{overflow-x:auto;} .fle-t{border-collapse:collapse;width:100%;margin-top:8px;font-size:13px;font-variant-numeric:tabular-nums;} .fle-t th{text-align:left;font-weight:600;color:var(--text3);font-size:12px;padding:0 12px 3px 0;border-bottom:1px solid var(--border);white-space:nowrap;} .fle-t td{padding:5px 12px 5px 0;border-bottom:1px solid var(--bg3);vertical-align:top;} .fle-t .r{text-align:right;} .fle-t .dif{color:var(--danger);font-weight:700;} .fle-t .si{color:var(--ok);font-weight:700;}
+.fle-m{border-radius:8px;padding:8px 11px;margin-top:8px;font-size:13px;max-width:80ch;background:var(--warn-light);} .fle-m.d{background:var(--danger-light);}
 .hoy-t{font-size:12px;font-weight:700;border-radius:6px;padding:2px 7px;white-space:nowrap;}
 .hoy-t.r{background:var(--danger-light);color:var(--danger);} .hoy-t.a{background:var(--warn-light);color:var(--warn);} .hoy-t.g{background:var(--bg3);color:var(--text3);}
 .hoy-pie{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:var(--bg);border-top:1px solid var(--border);}
@@ -5457,15 +5462,17 @@ async function releerFilasCarga(sheetRows, soloValores){
 // no se copia a las cargas nuevas (antes la carga nueva salia con el peso de la fila de arriba en vez del que se ponia).
 const esFormulaCelda = v => typeof v === 'string' && v.charAt(0) === '=' && !/^=[\s\d.+\-*\/()]+$/.test(v);
 
-async function guardarFacturaForwarder(){
-  const d = leerFacturaForwarder();
+// ext: { d, esp, idxs } cuando la factura llega por mail (fleCargar); sin ext, lo que se escribió en la ventana. Cada fila puede traer su precio
+// (f.precio) y no llevar importe ni total (f.sinTotal: carga partida, el flete del contenedor va una sola vez).
+async function guardarFacturaForwarder(ext){
+  const d = ext ? ext.d : leerFacturaForwarder(), precioDe = f => f.precio !== undefined ? f.precio : d.porCnt;
   if(!d) return;
   if(!accessToken){ alert('Conectate con Google primero para escribir en la planilla.'); return; }
   if(!d.nro){ alert('Falta el número de factura.'); return; }
   if(isNaN(d.total)){ alert('Falta el total de la factura.'); return; }
   const nc = getNegocioConfig();
-  const esp = _fwd.esp;
-  const idxs = _fwd.idxs.slice();
+  const esp = ext ? ext.esp : _fwd.esp;
+  const idxs = ext ? ext.idxs.slice() : _fwd.idxs.slice();
   const sheetRows = esp.filas.map(f => f.row._sheetRow);
 
   let fresco;
@@ -5476,10 +5483,10 @@ async function guardarFacturaForwarder(){
   const cols = [
     { c: nc.PAGO_FC_FLETE,   n: 'FC Flete',        v: () => d.nro },
     { c: nc.PAGO_PROVEEDOR,  n: 'proveedor',       v: () => d.proveedor },
-    { c: nc.PAGO_MONTO,      n: 'importe usd/fcl', v: () => d.porCnt },
+    { c: nc.PAGO_MONTO,      n: 'importe usd/fcl', v: f => precioDe(f), no: f => f.sinTotal },
   ];
   if(nc.PAGO_TOTAL !== null && nc.PAGO_TOTAL !== nc.PAGO_MONTO){
-    cols.push({ c: nc.PAGO_TOTAL, n: 'total flete', v: f => redondear2(d.porCnt * f.cnt) });
+    cols.push({ c: nc.PAGO_TOTAL, n: 'total flete', v: f => redondear2(precioDe(f) * f.cnt), no: f => f.sinTotal || f.total === 'igual' });
   }
   const cambios = [], saltadas = [], conflictos = [];
   esp.filas.forEach(f => {
@@ -5488,7 +5495,7 @@ async function guardarFacturaForwarder(){
     const bkHub = (f.row[COL.BOOKING]||'').toString().trim(), bkHoja = (fr.valores[COL.BOOKING]||'').toString().trim();
     if(blHub !== blHoja || bkHub !== bkHoja){ conflictos.push(f.row._sheetRow); return; }
     cols.forEach(k => {
-      if(k.c === null || k.c < 0) return;
+      if(k.c === null || k.c < 0 || (k.no && k.no(f))) return;
       if(esFormulaCelda(fr.formulas[k.c])){ saltadas.push('fila ' + f.row._sheetRow + ' · ' + k.n); return; }
       const antes = (fr.valores[k.c]||'').toString().trim();
       const despues = k.v(f);
@@ -5513,8 +5520,8 @@ async function guardarFacturaForwarder(){
     (saltadas.length ? '<div style="margin-top:6px;color:var(--text3);">No se tocan (tienen fórmula): ' + saltadas.join(', ') + '</div>' : '') +
     (avisos.length ? '<div style="margin-top:6px;color:var(--warn);">⚠ ' + avisos.map(esc).join('<br>⚠ ') + '</div>' : '');
   const ok = await showConfirm(
-    avisos.length ? 'La factura difiere del tarifario' : 'Guardar factura de forwarder',
-    avisos.length ? '¿Guardar la factura igual? Queda registrado en el LOG con la diferencia.'
+    ext ? '¿Cargar la factura ' + d.nro + ' de ' + d.proveedor + '?' : avisos.length ? 'La factura difiere del tarifario' : 'Guardar factura de forwarder',
+    avisos.length ? (ext ? 'Mirá los avisos antes de guardar. Queda registrado en el LOG.' : '¿Guardar la factura igual? Queda registrado en el LOG con la diferencia.')
                   : 'Se escribe en ' + idxs.length + ' fila' + (idxs.length > 1 ? 's' : '') + ' de la planilla' + (pisa.length ? ', pisando valores que ya había.' : '.'),
     { icono: avisos.length ? '⚠️' : '🚚', okLabel: avisos.length ? 'Guardar la factura igual' : 'Guardar', detalle });
   if(!ok) return;
@@ -5532,7 +5539,7 @@ async function guardarFacturaForwarder(){
   for(const f of esp.filas){
     await appendLog({ fc: d.nro, bl: (f.row[COL.BL]||'').trim(), customer: (f.row[COL.CUSTOMER]||'').trim(),
       accion: 'factura forwarder',
-      detalle: (d.proveedor || 'sin proveedor') + ' · USD ' + fmtUsd2(d.porCnt) + ' x ' + fmtCntN(f.cnt) + ' cnt' +
+      detalle: (d.proveedor || 'sin proveedor') + ' · USD ' + fmtUsd2(precioDe(f)) + ' x ' + fmtCntN(f.cnt) + ' cnt' +
                (f.tarifa ? ' · tarifa ' + fmtUsd2(f.ref) : ' · sin tarifa') +
                (avisos.porPol ? ' · salió por ' + avisos.porPol : '') +
                (avisos.length ? ' · DIFERENCIA: ' + avisos.join(' | ') : ' · coincide') });
@@ -6223,7 +6230,8 @@ async function createGmailDraftHtml(to, cc, subject, texto, html, adjuntos){
   return false;
 }
 
-async function createGmailDraft(to, cc, subject, body){
+// hilo (opcional): { threadId, inReplyTo, referencias } -> el borrador queda como respuesta en esa cadena
+async function createGmailDraft(to, cc, subject, body, hilo){
   if(!accessToken){
     // Fallback: copiar al portapapeles
     try{await navigator.clipboard.writeText(`Para: ${to}\nCC: ${cc}\nAsunto: ${subject}\n\n${body}`);}catch(e){}
@@ -6248,6 +6256,7 @@ async function createGmailDraft(to, cc, subject, body){
     'To: ' + to,
     'Cc: ' + cc,
     'Subject: ' + encodeHeader(subject),
+    ...(hilo && hilo.inReplyTo ? ['In-Reply-To: ' + hilo.inReplyTo, 'References: ' + (hilo.referencias || [hilo.inReplyTo]).join('\r\n ')] : []),
     'MIME-Version: 1.0',
     'Content-Type: multipart/alternative; boundary="' + boundary + '"',
     '',
@@ -6271,7 +6280,7 @@ async function createGmailDraft(to, cc, subject, body){
   const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/drafts', {
     method: 'POST',
     headers: {'Authorization':`Bearer ${accessToken}`,'Content-Type':'application/json'},
-    body: JSON.stringify({message:{raw:encoded}})
+    body: JSON.stringify({message:hilo && hilo.threadId ? {raw:encoded, threadId:hilo.threadId} : {raw:encoded}})
   });
   if(r.ok){
     // Si no se pudo leer la firma, avisar en vez de crear el draft sin firma en silencio
@@ -6783,7 +6792,7 @@ function hoyGrupos(){
   const alerts = getAlerts();
   const pend = (typeof _mc !== 'undefined' && _mc) ? (_mc.pendientes || 0) : 0;
   const pos = hoyPospuestos();
-  const key = _alertsKey + '|' + pend + '|' + JSON.stringify(pos) + '|' + _lbm.version + '|' + [negocioActivo, _docs.length, _ac.filas.length, _mc.cards.length].join(',');
+  const key = _alertsKey + '|' + pend + '|' + JSON.stringify(pos) + '|' + _lbm.version + '|' + [negocioActivo, tarifas.length, _fle.lista.length ? logRows.length : 0, _docs.length, _ac.filas.length, _mc.cards.length].join(',');
   if(_hoyCache && _hoyKey === key) return _hoyCache;
   const esc = escaparHtml, v = (r, c) => String((r || {})[c] || '').trim();
   const neg = negocioActivo === 'buzaram' ? 'buzaram' : 'axt';
@@ -6837,6 +6846,9 @@ function hoyGrupos(){
   add({ id: 'cobro_mail', nivel: 'hoy', ico: '💵', tit: 'Cobros que llegaron por mail', unidad: 'aviso', que: 'falta poner la fecha de cobro', items: cobItems,
     nota: 'Lo leyó n8n de los mails (acreditaciones y respuestas de los clientes). Nada se marca solo: "Marcar cobradas" pide confirmación y deja cambiar la fecha.',
     acciones: [{ label: () => 'Abrir Cobranza', sinSel: true, fn: () => showView('cobranza') }] });
+  add({ id: 'flete_mail', nivel: 'hoy', ico: '🚚', tit: 'Facturas de flete que llegaron', unidad: 'factura', que: 'falta cargarlas o reclamarlas',
+    items: flePendientes().map(fleItem).sort((a, b) => a.peso - b.peso),
+    nota: 'Las lee n8n de los mails de Done Deal y Pluscargo. En la planilla no se escribe nada sin confirmar, y el reclamo queda como borrador en la misma cadena.' });
   if(pend) add({ id: 'mails', nivel: 'hoy', ico: '✉', tit: 'Cargas nuevas de los mails', unidad: 'mail', cuenta: pend, que: 'llegaron y nadie las procesó todavía', sinItems: true, items: [],
     nota: 'Se revisan y se guardan en Mails de carga.', acciones: [{ label: () => 'Abrir Mails de carga', sinSel: true, fn: () => showView('mails') }] });
   const fcl = (typeof fcListasParaPedir === 'function') ? fcListasParaPedir() : [];
@@ -6959,9 +6971,9 @@ function renderHoy(){
         + '<span class="hq">' + esc(g.que) + '</span><span class="hv">▾</span></button><div class="hoy-cu">';
       g.items.forEach(it => {
         const off = !it.sinCheck && _hoyOff.has(it.key);
-        h += '<div class="hoy-it' + (it.sinCheck ? ' sin-check' : '') + (off ? ' off' : '') + '">'
+        h += '<div class="hoy-it' + (it.sinCheck ? ' sin-check' : '') + (it.cls ? ' ' + it.cls : '') + (off ? ' off' : '') + '">'
           + (it.sinCheck ? '' : '<input type="checkbox"' + (off ? '' : ' checked') + ' onchange="hoyMarcar(\'' + esc(it.key).replace(/'/g, '&#39;') + '\')" aria-label="Incluir">')
-          + '<div><div class="iq">' + it.q + '</div><div class="ip">' + it.p + '</div></div>'
+          + '<div><div class="iq">' + it.q + '</div><div class="ip">' + it.p + '</div>' + (it.html || '') + '</div>'
           + '<div class="ia">' + (it.t ? '<span class="hoy-t ' + (it.tc || 'g') + '">' + esc(it.t) + '</span>' : '')
           + (it.acciones || (it.accion ? [it.accion] : [])).map(b => '<button class="btn' + (b.primary ? ' primary' : '') + '" onclick="' + b.onclick + '">' + esc(b.label) + '</button>').join('') + '</div></div>';
       });
@@ -10753,6 +10765,8 @@ async function lbmCargar(forzar){
       _lbm.pagares = Array.isArray(pg.revisar) ? pg.revisar : [];
       const cb = (d && d.detalle && d.detalle.cobros) || {};
       _cob.avisos = Array.isArray(cb.avisos) ? cb.avisos : []; _cob.ms = cb.ms || 0;
+      const fl = (d && d.detalle && d.detalle.fletes) || {};
+      _fle.lista = Array.isArray(fl.lista) ? fl.lista : []; _fle.ms = fl.ms || 0;
     }
   }catch(e){ console.warn('Liberaciones por mail:', e); }
   finally{ _lbm.cargando = false; }
@@ -10972,6 +10986,268 @@ async function cobMarcar(key){
   showToast('💵 Fecha de cobro puesta en ' + data.length + ' carga' + (data.length === 1 ? '' : 's'), data.length ? 'ok' : 'info');
   lbmAvisar();
   if(currentView !== 'hoy' && currentView !== 'liberaciones' && !formularioAbierto()) renderView(currentView);
+}
+
+// ─── FACTURAS DE FLETE QUE LLEGAN POR MAIL (30/12/2026) ─────────────────────────
+// n8n (workflow Documentos, rama "Flete: ...", n8n/codigo/flete_*.js) lee los PDF de Done Deal, Done Deal FS y Pluscargo y los deja en la
+// marca de la corrida (detalle.fletes). El hub busca la carga por el booking SOLO en la planilla del negocio abierto (el negocio sale de a quién
+// está hecha la factura), compara con el tarifario y lo muestra en Para hacer hoy. Nada se escribe sin confirmar cada factura.
+// El reclamo es un borrador de RESPUESTA en la misma cadena en la que mandaron la factura (pedido del usuario), con la misma gente. No se manda solo.
+// Maqueta: docs/maquetas/facturas-flete.html.
+const FLE_DESCARTADAS = 'hub_flete_mail_descartadas', FLE_CUENTAS = 'hub_flete_cuenta_revisada';
+var _fle = { lista: [], ms: 0, reclamos: {} };
+function fleGuardadas(k){ try{ return new Set(JSON.parse(localStorage.getItem(k) || '[]')); }catch(e){ return new Set(); } }
+function fleGuardar(k, v){ const s = fleGuardadas(k); s.add(v); try{ localStorage.setItem(k, JSON.stringify([...s].slice(-300))); }catch(e){} }
+// El número como lo anota el equipo: DD-0001-05088 -> DD-5088; FS-6073; 0100-00004596 -> 4596
+function fleNro(f){ const n = String(parseInt(String(f.nro).split('-').pop(), 10)); return f.e === 'Pluscargo' ? n : (/^DD/.test(f.nro) ? 'DD-' : 'FS-') + n; }
+function fleClave(f){ return 'fle:' + f.t + fleNro(f) + ':' + f.tot; }                     // con el importe: si llega corregida, vuelve a aparecer
+const fleUsd = n => Math.abs(n - Math.round(n)) < 0.005 ? Math.round(n).toLocaleString('es-AR') : fmtUsd2(n);
+const fleBk = b => String(b || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+// Filas de un booking. La planilla a veces no lleva las letras de la naviera (6472414740 por COSU6472414740) o junta varios bookings en una celda:
+// si hay filas con ese booking solo, valen esas.
+function fleFilas(bks){
+  const sin = b => b.replace(/^[A-Z]{3,4}(?=\d)/, ''), igual = (a, b) => a === b || (sin(a).length >= 8 && sin(a) === sin(b));
+  const pedidos = (bks || []).map(fleBk).filter(Boolean);
+  if(!pedidos.length) return [];
+  const toca = [], solas = [];
+  (allRowsAll || []).forEach(r => {
+    const ps = String(r[COL.BOOKING] || '').toUpperCase().split(/[^A-Z0-9]+/).filter(x => x.length >= 6);
+    if(!ps.some(p => pedidos.some(b => igual(p, b)))) return;
+    toca.push(r); if(ps.length === 1) solas.push(r);
+  });
+  return solas.length ? solas : toca;
+}
+// Contenedores distintos de esas filas: una carga partida en dos filas tiene uno solo
+function fleContenedores(filas){
+  const nums = new Set(), vistas = new Set(); let sueltos = 0;
+  filas.forEach(r => {
+    const cs = String(r[COL.CONTAINERS] || '').toUpperCase().replace(/[\s\-]/g, '').match(/[A-Z]{4}\d{7}/g);
+    if(cs) return cs.forEach(c => nums.add(c));
+    if(vistas.has(r)) return;
+    (grupoCargaPartida(r) || [r]).forEach(x => vistas.add(x));
+    sueltos += cantidadContenedores(r);
+  });
+  return nums.size + sueltos;
+}
+function fleTieneFc(v, nro){ return cobNumeros(v).indexOf(String(parseInt(nro.replace(/^\D+/, ''), 10))) >= 0; }
+// Por qué puede ser la diferencia: el mismo importe en la tarifa de otro mes, o en la de otro destino que nombra la factura
+function flePista(row, precio, pod){
+  const m0 = mesesDeCarga(row)[0], port = String(row[COL.PORT] || '').trim();
+  const otras = tarifas.filter(t => navieraSirve(t, row) && (!t.forwarder || mismoForwarder(forwarderDeTarifa(row), t.forwarder)) && Math.abs(refTarifa(t) - precio) < 0.005);
+  const otroDest = pod && otras.find(t => t.mes === m0 && coincideTexto(t.destino, pod) && !coincideTexto(t.destino, port));
+  if(otroDest) return 'La factura dice destino ' + pod + ' y en la planilla la carga va a ' + port + '. ' + fleUsd(precio) + ' es justo la tarifa de ' + String(otroDest.destino).trim() + '.';
+  const otroMes = otras.find(t => t.mes !== m0 && coincideTexto(t.destino, port));
+  if(otroMes){ const or = origenMesTarifa(row), f = or === 'ETD' ? row[COL.ETD] : row[COL.CONSOLIDACION];
+    return (or === 'ETD' ? 'Zarpó el ' : 'Consolidó el ') + hoyFecha(f) + ', así que va la tarifa de ' + mesLegible(m0) + '. ' + fleUsd(precio) + ' es la de ' + mesLegible(otroMes.mes) + '.'; }
+  return '';
+}
+// Lo que va en cada fila, como lo anota el equipo en una carga partida (un contenedor en dos filas): en AXT el importe y el total van una sola vez
+// (null = esta fila no los lleva); en Buzaram cada fila lleva su parte, por toneladas.
+function fleValores(row, precio){
+  const nc = getNegocioConfig(), conTotal = nc.PAGO_TOTAL !== null && nc.PAGO_TOTAL !== nc.PAGO_MONTO;
+  const lleva = filaFleteDeCargaPartida(row, conTotal ? nc.PAGO_TOTAL : nc.PAGO_MONTO);
+  if(lleva && lleva !== row) return { otra: lleva._sheetRow };
+  const parte = parteFleteBuzaram(row), frac = parte ? parte.frac : 1, cnt = cantidadContenedores(row), monto = redondear2(precio * frac);
+  return { frac, cnt, monto, total: conTotal ? redondear2(monto * cnt) : null };
+}
+function fleAnalizar(f, todas){
+  const nc = getNegocioConfig(), nro = fleNro(f), v = (r, c) => c === null || c === undefined || c < 0 ? '' : String(r[c] || '').trim();
+  const pc = f.e === 'Pluscargo', deFlete = l => l.x || (pc && f.l.some(y => y.x) && /GESTION|GATE OUT|FREIGHT/i.test(l.d));   // el ALL IN de Pluscargo viene en varios renglones
+  const grupos = [], extras = f.l.filter(l => !deFlete(l));
+  f.l.filter(deFlete).forEach(l => {
+    const k = l.b.map(fleBk).sort().join(); let g = grupos.find(x => x.k === k);
+    if(!g) grupos.push(g = { k, bks: l.b, pod: l.p, imp: 0, cant: 0 });
+    g.imp += l.i; if(l.x) g.cant += l.c;
+  });
+  // Notas de crédito que llegaron para esta factura: la que nombra el mail o, si no nombra ninguna, la del mismo booking
+  const ncs = f.t === 'F' ? todas.filter(n => n.t === 'N' && n.e === f.e && n.ms > f.ms && (n.ref ? fleTieneFc(n.ref, nro) : n.l.some(l => l.b.some(b => f.l.some(y => y.b.map(fleBk).indexOf(fleBk(b)) >= 0))))) : [];
+  const credito = ncs.reduce((a, n) => a + n.tot, 0);
+  grupos.forEach(g => {
+    g.filas = fleFilas(g.bks); g.cnt = fleContenedores(g.filas);
+    if(pc) g.cant = g.cnt || g.cant || 1;                                                 // Pluscargo factura el total, sin decir cuántos contenedores
+    g.neto = g.imp - (grupos.length === 1 ? credito : 0);
+    g.precio = redondear2(g.neto / (g.cant || 1));
+    g.ref = NaN; g.estado = 'sin_fila';
+    if(!g.filas.length) return;
+    const copias = g.filas.map(r => { const c = r.slice(); c._sheetRow = r._sheetRow; if(COL.PROVEEDOR_FLETE >= 0) c[COL.PROVEEDOR_FLETE] = f.e; return c; });
+    g.row = copias[0]; g.mes = mesLegible(mesesDeCarga(copias[0])[0]);
+    const refs = [...new Set(copias.map(c => refTarifa(tarifaPara(c))))];
+    if(refs.length !== 1 || isNaN(refs[0]) || !refs[0]){ g.estado = 'sin_tarifa'; g.motivo = refs.length > 1 ? 'Las filas de ese booking tienen tarifas distintas.' : motivoSinTarifa(copias[0]); }
+    else {
+      g.ref = refs[0]; g.dif = redondear2(g.precio - g.ref);
+      const alt = Math.abs(g.dif) >= 0.005 && tarifasAlternativas(copias[0]).find(a => Math.abs(a.ref - g.precio) < 0.005);
+      g.estado = Math.abs(g.dif) < 0.005 || alt ? 'ok' : g.dif > 0 ? 'mas' : 'menos';
+      if(alt){ g.dif = 0; g.pol = alt.pol; } else if(g.estado !== 'ok') g.motivo = flePista(copias[0], g.precio, g.pod);
+    }
+    const ext = extras.filter(l => l.b.some(b => g.bks.map(fleBk).indexOf(fleBk(b)) >= 0)).reduce((a, l) => a + l.i, 0) / (g.cant || 1);
+    g.ext = ext;
+    const conNro = g.filas.filter(r => fleTieneFc(v(r, nc.PAGO_FC_FLETE), nro));
+    g.conNro = conNro.length === g.filas.length;
+    g.mal = [];                                                                           // celdas que no dicen lo que cobra la factura (se acepta el importe con los extras sumados)
+    g.filas.forEach(r => {
+      const q = fleValores(r, g.precio), tol = q.frac < 1 ? 1 : 0.01, num = c => parseSheetNum(v(r, c)), cerca = (x, y) => Math.abs(x - y) <= tol;
+      if(q.otra){ if(num(nc.PAGO_TOTAL) > 0) g.doble = 'El flete de ese contenedor está contado dos veces, en las filas ' + q.otra + ' y ' + r._sheetRow + '.'; return; }
+      const m = num(nc.PAGO_MONTO), t = q.total === null ? null : num(nc.PAGO_TOTAL), ex = ext * q.frac;
+      if(!cerca(m, q.monto) && !cerca(m, q.monto + ex)) g.mal.push('fila ' + r._sheetRow + ', importe ' + (isNaN(m) ? 'vacío' : 'USD ' + fleUsd(m)) + ' (debería ' + fleUsd(q.monto) + ')');
+      // El equipo suma en "total flete" el courier y otros gastos de la carga: un total mayor, con el importe bien, no es un error
+      if(t !== null && !cerca(t, q.total) && !cerca(t, q.total + ex * q.cnt) && !(t > q.total && (cerca(m, q.monto) || cerca(m, q.monto + ex)))) g.mal.push('fila ' + r._sheetRow + ', total flete ' + (isNaN(t) ? 'vacío' : 'USD ' + fleUsd(t)) + ' (debería ' + fleUsd(q.total) + ')');
+    });
+    g.cargada = g.conNro && !g.mal.length;
+    g.otraFc = [...new Set(g.filas.filter(r => conNro.indexOf(r) < 0).map(r => v(r, nc.PAGO_FC_FLETE)).filter(x => x && !/^[-–—]+$/.test(x)))];
+    g.pagada = g.filas.every(r => v(r, nc.PAGO_FECHA_REAL));
+  });
+  extras.forEach(l => { l.filas = fleFilas(l.b); });
+  const demas = redondear2(grupos.reduce((a, g) => a + (g.estado === 'mas' ? g.dif * g.cant : 0), 0)), demenos = redondear2(grupos.reduce((a, g) => a + (g.estado === 'menos' ? -g.dif * g.cant : 0), 0));
+  return { f, nro, key: fleClave(f), grupos, extras, ncs, credito, demas, demenos };
+}
+// El reclamo ya armado (queda en el LOG: lo ve todo el equipo)
+function fleReclamo(nro){
+  if(_fle.reclamos[lbmNegocio() + nro]) return _fle.reclamos[lbmNegocio() + nro];
+  const l = (typeof logRows !== 'undefined' ? logRows : []).find(x => String(x[7] || '') === 'reclamo factura flete' && String(x[3] || '').trim() === nro && normalizarFuente(x[2]) === getLogFuente());
+  return l ? String(l[0] || '') : '';
+}
+// Lo que falta resolver, del negocio abierto
+function flePendientes(){
+  const neg = lbmNegocio(), desc = fleGuardadas(FLE_DESCARTADAS), nc = getNegocioConfig();
+  const todas = (_fle.lista || []).filter(f => f && f.g === neg);
+  const xs = todas.map(f => fleAnalizar(f, todas)), usadas = new Set(xs.flatMap(x => x.ncs));
+  return xs.filter(x => {
+    const f = x.f, gs = x.grupos;
+    if(desc.has(x.key) || usadas.has(f)) return false;
+    if(f.des === 'si') return gs.some(g => g.filas.some(r => fleTieneFc(r[nc.PAGO_FC_FLETE], x.nro)) && !g.pagada);   // dada de baja: solo molesta si quedó cargada
+    if(!gs.length) return !x.extras.length || !x.extras.every(l => l.filas.length && l.filas.some(r => [nc.PAGO_FC_FLETE, nc.PAGO_FC_COURIER].some(c => c !== null && c !== undefined && fleTieneFc(r[c], x.nro))
+      || (nc.PAGO_TOTAL !== nc.PAGO_MONTO && Math.abs(parseSheetNum(r[nc.PAGO_TOTAL]) - parseSheetNum(r[nc.PAGO_MONTO]) * cantidadContenedores(r) - l.i) < 0.01)));   // o ya está sumado en el total flete
+    if(!gs.every(g => g.cargada || (g.conNro && g.pagada))) return true;                    // lo ya pagado con este número no se vuelve a mostrar
+    return x.demas > 0 && !gs.every(g => g.pagada) && !fleReclamo(x.nro);                  // cargada, sin pagar y más cara que la tarifa: todavía se puede reclamar
+  });
+}
+function fleItem(x){
+  const f = x.f, e = escaparHtml, id = cobId(x.key), gs = x.grupos, chips = [], msgs = [], chip = (c, t) => chips.push('<span class="fle-e ' + c + '">' + e(t) + '</span>');
+  const v = (r, c) => String(r[c] || '').trim(), cuentaMal = f.b === 'mal' && !fleGuardadas(FLE_CUENTAS).has(x.key), rec = fleReclamo(x.nro), yaEsta = gs.length > 0 && gs.every(g => g.cargada);
+  if(f.des === 'si'){ chip('d', 'La dieron de baja'); msgs.push('El forwarder avisó por mail que hay que desestimarla, y en la planilla sigue cargada.'); }
+  if(f.des === 'duda') msgs.push('En esa cadena pidieron desestimar una factura y hay más de una: mirá el mail antes de cargarla.');
+  if(cuentaMal){ chip('d', 'Cuenta bancaria distinta'); msgs.push('Los datos bancarios no son los de siempre, o no los pude leer. No la pagues ni la cargues sin confirmarlo por teléfono con el forwarder, a un número que ya tengas.'); }
+  if((f.ant || []).length) chip('w', 'Corregida: reemplaza a la de USD ' + fleUsd(f.ant[f.ant.length - 1]));
+  if(f.t === 'N') chip('g', 'Nota de crédito');
+  if(x.demas) chip('d', 'USD ' + fleUsd(x.demas) + ' más que el tarifario');
+  if(x.demenos) chip('w', 'USD ' + fleUsd(x.demenos) + ' menos que el tarifario');
+  if(gs.some(g => g.estado === 'sin_tarifa')) chip('w', 'Sin tarifa para comparar');
+  if(gs.some(g => g.estado === 'sin_fila')) chip('w', 'Booking que no está en la planilla');
+  if(gs.length && gs.every(g => g.estado === 'ok')) chip('ok', 'Coincide con el tarifario');
+  if(!gs.length && f.t === 'F') chip('g', 'No es flete');
+  if(yaEsta) chip('g', 'Ya cargada, sin pagar');
+  if(rec) chip('g', 'Reclamo armado el ' + rec);
+  gs.forEach(g => {
+    if(g.motivo) msgs.push(g.motivo);
+    if(g.pol) msgs.push('Coincide con la tarifa saliendo por ' + g.pol + '.');
+    if(g.filas.length && Math.abs(g.cnt - g.cant) > 0.01) msgs.push('La factura cobra ' + g.cant + ' contenedor' + (g.cant === 1 ? '' : 'es') + ' del ' + g.bks.join(', ') + ' y en la planilla hay ' + g.cnt + '.');
+    if(g.conNro && !g.cargada && f.des !== 'si') msgs.push('Ya está cargada, pero no coincide con la factura: ' + g.mal.join('; ') + '.');
+    if(g.doble) msgs.push(g.doble);
+    if((g.otraFc || []).length) msgs.push('En la planilla ' + (g.filas.length > 1 ? 'esas filas tienen' : 'esa fila tiene') + ' otra factura de flete: ' + g.otraFc.join(', ') + '.');
+  });
+  x.ncs.forEach(n => msgs.push('Descontada la nota de crédito ' + fleNro(n) + ' por USD ' + fleUsd(n.tot) + '.'));
+  if(f.s) msgs.push('Los renglones no suman el total de la factura: revisala a mano.');
+  if(gs.length && x.extras.length) msgs.push('Además cobra, y no se carga en el flete: ' + x.extras.map(l => l.d + ' USD ' + fleUsd(l.i)).join('; ') + '.');
+  const carga = fs => fs.length ? '<b>' + (fs.length > 1 ? 'Filas ' : 'Fila ') + fs.map(r => r._sheetRow).join(', ') + '</b> · ' + e([...new Set(fs.map(r => v(r, COL.LOTS)).filter(Boolean))].concat([...new Set(fs.map(r => v(r, COL.CUSTOMER)).filter(Boolean))]).join(' · ')) : '—';
+  const td = (t, c) => '<td' + (c ? ' class="' + c + '"' : '') + '>' + t + '</td>';
+  const meses = [...new Set(gs.map(g => g.mes).filter(Boolean))];
+  const tabla = '<div class="fle-tw"><table class="fle-t"><tr><th>Carga</th><th>Booking</th>' + (gs.length ? '<th>Destino</th><th class="r">Facturado</th><th class="r">Tarifa' + (meses.length === 1 ? ' ' + e(meses[0]) : '') + '</th>' : '<th>Concepto</th><th class="r">Importe</th>') + '</tr>'
+    + (gs.length ? gs.map(g => '<tr>' + td(carga(g.filas) + (g.filas.length > 1 && g.cnt === 1 ? ' (un contenedor)' : '')) + td(e(g.bks.join(', '))) + td(e(g.row ? v(g.row, COL.PORT) : g.pod)) + td(fmtCntN(g.cant) + ' × ' + fleUsd(g.precio), 'r' + (g.estado === 'mas' ? ' dif' : ''))
+        + td(isNaN(g.ref) ? '—' : fleUsd(g.ref) + (g.estado === 'ok' ? ' ✓' : '') + (meses.length > 1 ? ' (' + e(g.mes) + ')' : ''), 'r' + (g.estado === 'ok' ? ' si' : '')) + '</tr>').join('')
+      : x.extras.map(l => '<tr>' + td(carga(l.filas)) + td(e(l.b.join(', '))) + td(e(l.d)) + td(fleUsd(l.i), 'r') + '</tr>').join('')) + '</table></div>';
+  const fd = new Date(f.ms), acc = [], B = (label, fn, primary) => acc.push({ label, onclick: fn + "('" + id + "')", primary });
+  const puede = !cuentaMal && !f.s && !f.des && !yaEsta && gs.some(g => g.filas.length && !g.cargada);
+  if(cuentaMal) B('Ya confirmé la cuenta', 'fleCuentaOk');
+  if(x.demas && !f.des && !cuentaMal) B(rec ? 'Preparar otro reclamo' : 'Preparar el reclamo', 'fleReclamar', !rec);
+  if(puede) B(x.demas ? 'Cargar igual' : 'Cargar en la planilla', 'fleCargar', !x.demas);
+  acc.push({ label: 'Ver mail', onclick: "lbmVerMail('" + cobId(f.h) + "')" });
+  B(gs.length || f.t === 'N' ? 'No va' : 'Ya lo vi', 'fleDescartar');
+  return { key: x.key, sinCheck: true, cls: 'fle', q: '<span class="fle-l">' + e(f.e + ' ' + x.nro) + ' ' + chips.join(' ') + '<span class="fle-tot">USD ' + fmtUsd2(f.tot) + '</span></span>',
+    p: 'Llegó el ' + String(fd.getDate()).padStart(2, '0') + '/' + String(fd.getMonth() + 1).padStart(2, '0') + (f.v ? ' · vence el ' + e(f.v) : ''),
+    html: tabla + (msgs.length ? '<div class="fle-m' + (cuentaMal || x.demas || f.des ? ' d' : '') + '">' + [...new Set(msgs)].map(e).join('<br>') + '</div>' : ''), acciones: acc, peso: cuentaMal || x.demas || f.des ? 0 : 1 };
+}
+function fleBuscar(id){ return flePendientes().find(x => cobId(x.key) === id); }
+function fleDescartar(id){
+  const x = fleBuscar(id); if(!x) return;
+  fleGuardar(FLE_DESCARTADAS, x.key);
+  showToast('Listo: no se vuelve a mostrar (solo en este navegador). Si llega corregida, sí.', 'info'); lbmAvisar();
+}
+async function fleCuentaOk(id){
+  const x = fleBuscar(id); if(!x) return;
+  if(!(await showConfirm('¿Confirmaste la cuenta con el forwarder?', 'Los datos bancarios de la factura ' + x.nro + ' de ' + x.f.e + ' no son los de siempre. Confirmalo hablando por teléfono, a un número que ya tengas: no alcanza con contestar el mail.', { icono: '🏦', okLabel: 'Sí, lo confirmé', peligro: true }))) return;
+  fleGuardar(FLE_CUENTAS, x.key);
+  appendLog({ fc: x.nro, accion: 'cuenta bancaria de factura de flete confirmada', detalle: x.f.e }).catch(() => {});
+  lbmAvisar();
+}
+async function fleCargar(id){
+  const x = fleBuscar(id); if(!x) return;
+  if(!accessToken){ alert('Conectate con Google primero para escribir en la planilla.'); return; }
+  const nc = getNegocioConfig();
+  if(nc.PAGO_FC_FLETE === null || nc.PAGO_MONTO === null){ alert('No encontré las columnas de factura de flete en la planilla (FC Flete / importe usd/fcl).'); return; }
+  if((x.f.b === 'mal' && !fleGuardadas(FLE_CUENTAS).has(x.key)) || x.f.s || x.f.des) return;
+  const filas = [], avisos = [];
+  x.grupos.filter(g => g.filas.length && !g.cargada).forEach(g => {
+    g.filas.forEach(row => {
+      const q = fleValores(row, g.precio), m = parseSheetNum(row[nc.PAGO_MONTO]), t = parseSheetNum(row[nc.PAGO_TOTAL]);
+      // Si el total ya tiene sumado un courier u otro gasto, se conserva; si no se sabe qué es lo de más, se avisa antes de pisarlo
+      const deMas = !q.otra && q.total !== null && t > q.total + 1, explicado = deMas && (Math.abs(m - q.monto) <= 1 || Math.abs(t - q.total - g.ext * q.frac * q.cnt) <= 1);
+      if(deMas && !explicado) avisos.push('fila ' + row._sheetRow + ': el total flete baja de ' + fleUsd(t) + ' a ' + fleUsd(q.total) + '. Si tenía sumado un courier u otro gasto, volvé a sumarlo');
+      filas.push({ idx: idxDeFila(row), row, cnt: q.otra ? 0 : q.cnt, precio: q.otra ? 0 : q.monto, ref: g.ref * (q.frac || 1), tarifa: !isNaN(g.ref), sinTotal: !!q.otra, total: explicado ? 'igual' : undefined }); });
+    const cntEscrito = filas.filter(y => g.filas.indexOf(y.row) >= 0 && !y.sinTotal).reduce((a, y) => a + y.cnt * (y.precio / g.precio), 0);
+    if(Math.abs(cntEscrito - g.cant) > 0.01 && Math.abs(g.cnt - g.cant) <= 0.01) avisos.push(g.bks.join(', ') + ': entre las filas ' + g.filas.map(y => y._sheetRow).join(' y ') + ' quedan ' + fmtCntN(cntEscrito) + ' contenedores y la factura cobra ' + g.cant + '. Revisá que el flete no quede contado dos veces');
+    if(g.estado === 'mas' || g.estado === 'menos') avisos.push(g.bks.join(', ') + ': USD ' + fleUsd(g.precio) + ' por contenedor contra tarifa ' + fleUsd(g.ref));
+    if(g.estado === 'sin_tarifa') avisos.push(g.bks.join(', ') + ': sin tarifa para comparar');
+    if(Math.abs(g.cnt - g.cant) > 0.01) avisos.push(g.bks.join(', ') + ': la factura cobra ' + g.cant + ' contenedores y en la planilla hay ' + g.cnt);
+  });
+  x.grupos.filter(g => !g.filas.length).forEach(g => avisos.push(g.bks.join(', ') + ' no está en la planilla: esa parte no se carga'));
+  if(x.extras.length) avisos.push('No se carga en el flete: ' + x.extras.map(l => l.d + ' USD ' + fleUsd(l.i)).join('; '));
+  if(!filas.length) return;
+  await guardarFacturaForwarder({ d: { nro: x.nro, proveedor: x.f.e, total: x.f.tot, avisos }, esp: { filas }, idxs: filas.map(f => f.idx) });
+  lbmAvisar();
+}
+// A quién va la respuesta: a quien mandó la factura, con el resto de la cadena en copia. Lo que entra por el grupo operaciones@ dice From = el grupo:
+// el que escribió de verdad está en X-Original-Sender o en Reply-To. Sale todo del mail; acá no hay direcciones fijas.
+function fleDestinatarios(m, yo){
+  const dirs = s => (String(s || '').match(/[^\s<>,;:"'()]+@[^\s<>,;:"'()]+/g) || []).map(x => x.toLowerCase());
+  const de = dirs(mcCabecera(m, 'From')), prop = String(yo || '').split('@')[1] || 'latinutsa.com', interno = d => d.split('@')[1] === prop;
+  let para = de.filter(d => !interno(d));
+  if(!para.length) para = dirs(mcCabecera(m, 'X-Original-Sender')).concat(dirs(mcCabecera(m, 'Reply-To'))).filter(d => !interno(d));
+  para = [...new Set(para)].slice(0, 1);
+  const cc = [...new Set(dirs(mcCabecera(m, 'To')).concat(dirs(mcCabecera(m, 'Cc')), de))].filter(d => para.indexOf(d) < 0 && d !== yo);
+  return { para, cc };
+}
+function fleTextoReclamo(x){
+  const ls = x.grupos.filter(g => g.estado === 'mas').map(g => {
+    const or = origenMesTarifa(g.row), fe = fmtDate(or === 'ETD' ? g.row[COL.ETD] : g.row[COL.CONSOLIDACION]);
+    return '- Booking ' + g.bks.join(', ') + ', ' + String(g.row[COL.PORT] || '').trim() + ': facturado USD ' + fleUsd(g.precio) + ' por contenedor' + (g.cant > 1 ? ' (' + fmtCntN(g.cant) + ' contenedores)' : '')
+      + '. La tarifa de ' + g.mes + ' es USD ' + fleUsd(g.ref) + (fe ? (or === 'ETD' ? ' (zarpó el ' : ' (consolidó el ') + fe + ')' : '') + '.' + (/^La factura dice destino/.test(g.motivo || '') ? ' La factura dice destino ' + g.pod + ' y la carga va a ' + String(g.row[COL.PORT] || '').trim() + '.' : '');
+  });
+  return 'Hola,\n\nRevisando la factura ' + x.nro + ' encontramos una diferencia con la tarifa acordada:\n\n' + ls.join('\n') + '\n\nLa diferencia total es de USD ' + fleUsd(x.demas) + '. ¿La pueden revisar y enviarnos la factura corregida?\n\nMuchas gracias.';
+}
+async function fleReclamar(id){
+  const x = fleBuscar(id); if(!x || !x.demas) return;
+  if(!accessToken){ alert('Conectate con Google primero para crear el borrador.'); return; }
+  let m = null;
+  try{
+    // El id de Gmail cambia de una casilla a otra: el mail se busca por su Message-ID en la de quien está usando el hub
+    const l = x.f.m ? ((await gmailJson('messages?maxResults=1&q=' + encodeURIComponent('rfc822msgid:' + x.f.m))).messages || [])[0] : null;
+    if(l) m = await gmailJson('messages/' + l.id + '?format=metadata' + ['From', 'To', 'Cc', 'Reply-To', 'X-Original-Sender', 'Subject', 'Message-ID', 'References'].map(h => '&metadataHeaders=' + h).join(''));
+  }catch(e){ alert('No pude buscar el mail de la factura: ' + e.message + '. No se creó ningún borrador.'); return; }
+  if(!m || !m.threadId){ alert('No encontré en tu Gmail el mail con la factura ' + x.nro + ', así que no puedo contestar en esa cadena. No se creó ningún borrador. Pedile a alguien que lo haya recibido que lo prepare desde su hub.'); return; }
+  const { para, cc } = fleDestinatarios(m, getMiEmail());
+  if(!para.length){ alert('No pude saber quién mandó la factura ' + x.nro + '. No se creó ningún borrador.'); return; }
+  const as = mcCabecera(m, 'Subject').replace(/\s+/g, ' ').trim(), asunto = /^re\s*:/i.test(as) ? as : 'Re: ' + as, cuerpo = fleTextoReclamo(x), rec = fleReclamo(x.nro);
+  const ok = await showConfirm('¿Preparar el reclamo de la factura ' + x.nro + '?', 'Queda como borrador de respuesta en la misma cadena de la factura. No se manda solo.' + (rec ? ' Ojo: ya se armó un reclamo el ' + rec + '.' : ''), {
+    okLabel: 'Crear borrador', icono: '✉️',
+    detalle: '<div><span style="color:var(--text3);">Para:</span> <b>' + escaparHtml(para.join(', ')) + '</b></div><div><span style="color:var(--text3);">En copia:</span> ' + escaparHtml(cc.join(', ') || '—') + '</div>'
+      + '<div><span style="color:var(--text3);">Asunto:</span> <b>' + escaparHtml(asunto) + '</b></div><div style="white-space:pre-wrap;margin-top:6px;font-size:12px;">' + escaparHtml(cuerpo) + '</div>' });
+  if(!ok) return;
+  const mid = mcCabecera(m, 'Message-ID').trim(), refs = mcCabecera(m, 'References').split(/\s+/).filter(r => /^<[^<>]+>$/.test(r) && r !== mid).slice(-10);
+  if(!(await createGmailDraft(para.join(', '), cc.join(', '), asunto, cuerpo, { threadId: m.threadId, inReplyTo: mid, referencias: refs.concat(mid) }))) return;
+  _fle.reclamos[lbmNegocio() + x.nro] = nowStr().fecha;
+  const de = c => [...new Set(x.grupos.filter(g => g.estado === 'mas').flatMap(g => g.filas.map(r => String(r[c] || '').trim())).filter(Boolean))].join(', ');
+  appendLog({ fc: x.nro, bl: de(COL.BL), customer: de(COL.CUSTOMER), accion: 'reclamo factura flete', detalle: x.f.e + ' · USD ' + fleUsd(x.demas) + ' más que el tarifario · borrador en la cadena de la factura' }).catch(() => {});
+  lbmAvisar();
 }
 
 // ─── AVISOS DE LO QUE HIZO n8n SOLO (15/12/2026) ─────────────────────────────
@@ -14489,6 +14765,7 @@ async function sendDraft(){
 // Qué cambió en cada actualización, en palabras de todos los días. REGLA: cada vez que se publica el hub (o cambia algo que n8n hace solo)
 // se suma una línea ARRIBA, con el n siguiente. Solo lo que ya está publicado. El detalle técnico de n8n sigue en N8N_CAMBIOS.
 const NOVEDADES = [
+  { n:64, fecha:'30/12/2026', area:'Fletes', txt:'Las facturas de flete de Done Deal y Pluscargo que llegan por mail aparecen solas en Para hacer hoy, comparadas con el tarifario. Si coinciden, las cargás en la planilla con un clic y confirmás. Si cobran de más, "Preparar el reclamo" te deja el borrador como respuesta en la misma cadena de la factura. Nada se manda ni se escribe solo.' },
   { n:63, fecha:'30/12/2026', area:'Cargas', txt:'Al cambiar una ETA (o cualquier fecha) ya no te dice que "cambió en la planilla" cuando nadie la tocó. Y si de verdad la cambió otra persona, te muestra las dos fechas y ponés la tuya con un clic, sin escribirla de nuevo. Además, una fecha mal tipeada, como 0/01/2027, ya no se guarda.' },
   { n:62, fecha:'29/12/2026', area:'Documentos', txt:'Los packing list que llegan por mail en Word se guardan solos en PDF en la carpeta de la carga. En las cargas de AXT a Italia, ese PDF también va solo a la carpeta de Dimipro, con los controles de siempre. Los que ya estaban guardados en Word quedan como están.' },
   { n:61, fecha:'29/12/2026', area:'Pagarés', txt:'Los pagarés de AXT se marcan solos con los mails de DocuSign: cuando AXT lo sube, Enviado pasa a SI; cuando lo firman todos, Firmado pasa a SI. Lo ves en la campanita, con Deshacer. Si hay dos pagarés del mismo cliente y ETD y el mail no dice cuál es, no se marca y queda en "Para revisar".' },
@@ -20964,6 +21241,7 @@ function n8nAuditorHizo(e){
 }
 // Qué cambiamos en n8n y qué control se sumó en este panel. El más nuevo arriba. "version" = la que anota la Marca de corrida.
 const N8N_CAMBIOS = [
+  { fecha:'30/12/2026', versiones:['docs-2026-12-30'], cambio:'Facturas de flete: se leen los PDF que mandan Done Deal, Done Deal FS y Pluscargo (sin IA) y el hub los compara con el tarifario. De cada número vale la última que llegó, y si avisan que hay que desestimarla deja de contar. El negocio sale de a quién está hecha la factura; si no queda claro, no se ata a ninguna carga. n8n solo lee: no escribe en las planillas ni manda mails.', control:'En Para hacer hoy, "Facturas de flete que llegaron": cada factura con su carga, el importe y la tarifa. Se carga o se reclama desde ahí, siempre con confirmación.' },
   { fecha:'29/12/2026', versiones:['docs-2026-12-29c'], cambio:'Packing list en Word: se pasan a PDF antes de guardarlos (con una copia temporal en Drive que se borra enseguida). En la carpeta queda el PDF, con el mismo nombre. Ahora también se lee lo que dice adentro, así se ata mejor a la carga y, si es de AXT a Italia, puede ir solo a Dimipro con los mismos controles que los demás documentos. Las facturas en Word siguen sin entrar.', control:'En la carpeta de la carga el packing aparece en PDF. Si un Word no se puede convertir, se guarda en Word como antes y no va solo a Dimipro.' },
   { fecha:'29/12/2026', versiones:['docs-2026-12-29b'], cambio:'Pagarés de AXT: n8n lee los mails de DocuSign. "Complete with Docusign" (AXT lo subió) pone Enviado = SI y "Completed" (firmado por todos) pone Firmado = SI. El firmado se ata por las facturas que nombra el PDF; el subido, comparando el aviso con los pagarés generados en Drive. Nunca pisa un "-" ni otra cosa ya escrita, ni toca cargas BL Original. Buzaram no usa pagarés: no se toca.', control:'La campanita muestra cada celda que se marcó sola, con el mail y la opción de deshacer. Lo que no se puede saber queda ahí mismo, en "Para revisar".' },
   { fecha:'29/12/2026', versiones:['docs-2026-12-29'], cambio:'Liberaciones: el OK de Marcela o Yael (Newsan) ahora marca "recibir" aunque el mail no empiece con "ok" ("Esta ok", "Buenas tardes, están ok"). Antes esos se salteaban. Si el OK nombra una carga, marca solo esa. Un "no", una pregunta o un OK con condición no marcan nada.', control:'La campanita muestra cada TELEX que se marcó solo, con el mail del que salió y la opción de deshacer.' },
